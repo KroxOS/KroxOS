@@ -3,7 +3,7 @@
 set -euo pipefail
 R=${1:?ROOT} D=${2:?DOWNLOADS}; here=$(dirname "$(readlink -f "$0")"); top=$(dirname "$here")
 R=$(readlink -f "$R")
-[ "$R" != / ] && [ -x "$R/usr/bin/wine" ] || { echo "$R is not a KankaOS package root"; exit 1; }
+[ "$R" != / ] && [ -f "$R/var/lib/dpkg/info/wine.list" ] || { echo "$R is not a KankaOS package root"; exit 1; }
 for m in proc sys dev dev/pts; do mountpoint -q "$R/$m" || mount --bind "/$m" "$R/$m"; done
 trap 'for m in dev/pts dev sys proc; do umount "$R/$m" || true; done' EXIT
 make -C "$top" install DESTDIR="$R" >/dev/null
@@ -23,7 +23,7 @@ C fc-cache -f
 for f in htop python3.12; do a="$R/usr/share/applications/$f.desktop"; [ ! -f "$a" ] || grep -q '^NoDisplay=true' "$a" || echo 'NoDisplay=true' >> "$a"; done
 printf '[Default Applications]\ninode/directory=kanka-files.desktop\n' > "$R/etc/xdg/mimeapps.list"
 for u in apt-daily.timer apt-daily-upgrade.timer e2scrub_all.timer fstrim.timer dpkg-db-backup.timer NetworkManager-wait-online.service wpa_supplicant.service; do C systemctl disable "$u" >/dev/null 2>&1 || true; done
-C systemctl set-default multi-user.target >/dev/null 2>&1; C systemctl enable NetworkManager >/dev/null 2>&1
+C systemctl set-default multi-user.target >/dev/null 2>&1; C systemctl enable NetworkManager >/dev/null 2>&1; C systemctl mask NetworkManager-wait-online.service motd-news.timer >/dev/null 2>&1
 
 H="$R/home/kanka"; mkdir -p "$H"/{Downloads,Documents,Pictures,Apps/Notepad++}
 unzip -q -o "$D/npp.zip" -d "$H/Apps/Notepad++"
@@ -36,5 +36,10 @@ W="$H/.wine/drive_c/windows"
 tar -xf "$D/dxvk.tar.gz" -C "$D"; tar --zstd -xf "$D/vkd3d.tar.zst" -C "$D"
 cp "$D"/dxvk-*/x64/*.dll "$D"/vkd3d-proton-*/x64/*.dll "$W/system32/"; cp "$D"/dxvk-*/x32/*.dll "$D"/vkd3d-proton-*/x86/*.dll "$W/syswow64/"
 C chown -R kanka:kanka /home/kanka; C chmod 0440 /etc/sudoers.d/kanka
+# graphics drivers load from the system itself; in the early image they would add 150 MB to read
+C chmod -x /usr/share/initramfs-tools/hooks/kms
+# jobs for a system that was just updated; this one never is, and they cost seconds at every start
+C systemctl mask ldconfig.service systemd-hwdb-update.service systemd-journal-catalog-update.service systemd-update-done.service >/dev/null 2>&1
+sed -i '/pam_lastlog.so/d' "$R/etc/pam.d/login"
 C update-initramfs -u -k all
 : > "$R/etc/machine-id"

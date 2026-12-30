@@ -1,13 +1,25 @@
 #!/bin/bash
-# usage: 30-iso.sh ROOT OUT.iso   (reads ROOT, changes nothing in it)
+# usage: 30-iso.sh ROOT DOWNLOADS OUT.iso   (reads ROOT, changes nothing in it)
+# One file that starts from a stick or a disc, with BIOS, UEFI and Secure Boot (Ubuntu's signed start files).
 set -euo pipefail
-R=${1:?ROOT} O=${2:?OUT}; here=$(dirname "$(readlink -f "$0")"); I=$(mktemp -d "$(dirname "$O")/iso.XXXXXX")
-mkdir -p "$I/live" "$I/boot/grub/fonts"
-cp "$(ls "$R"/boot/vmlinuz-* | tail -1)" "$I/live/vmlinuz"; cp "$(ls "$R"/boot/initrd.img-* | tail -1)" "$I/live/initrd.img"
+R=${1:?ROOT} D=${2:?DOWNLOADS} O=${3:?OUT}; here=$(dirname "$(readlink -f "$0")"); W=$(mktemp -d "$(dirname "$O")/iso.XXXXXX"); I="$W/cd"
+mkdir -p "$I/live" "$I/boot/grub/fonts" "$I/boot/grub/i386-pc" "$I/EFI/BOOT"
+cp "$(ls "$R"/boot/vmlinuz-* | tail -1)" "$I/live/vmlinuz"; cp "$(ls "$R"/boot/initrd.img-* | tail -1)" "$I/live/initrd.img"; chmod 644 "$I"/live/*
 fw=(); for f in mellanox qcom qed netronome dpaa2 cxgb4 cxgb3 bnx2x liquidio ueagle-atm; do fw+=("usr/lib/firmware/$f"); done   # servers and phones
 mksquashfs "$R" "$I/live/filesystem.squashfs" -noappend -quiet -no-progress -comp zstd -Xcompression-level "${LEVEL:-19}" -b 512K -wildcards \
     -e 'boot/vmlinuz*' 'boot/initrd*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/apt/lists/*' 'var/cache/apt/*' 'var/log/*' root/.cache etc/resolv.conf var/lib/dbus/machine-id "${fw[@]}"
-cp "$here/grub.cfg" "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
+sed "s/noresume/noresume ${EXTRA_OPTS:-}/" "$here/grub.cfg" > "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
 grub-mkfont -s 22 -o "$I/boot/grub/fonts/kanka.pf2" "$here/../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"
-grub-mkrescue -o "$O" "$I" -- -volid KANKAOS 2>&1 | tail -1
-echo "Left over: $I"
+cp /usr/share/grub/unicode.pf2 "$I/boot/grub/fonts/"
+cp /usr/lib/grub/i386-pc/*.{mod,lst} "$I/boot/grub/i386-pc/"
+grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$I/boot/grub/i386-pc/eltorito.img" biosdisk iso9660 part_gpt part_msdos search
+S="$D/sb/usr/lib"
+cp "$(ls "$S"/shim/shimx64.efi.signed.latest "$S"/shim/shimx64.efi.signed 2>/dev/null | head -1)" "$I/EFI/BOOT/BOOTX64.EFI"
+cp "$S/grub/x86_64-efi-signed/gcdx64.efi.signed" "$I/EFI/BOOT/grubx64.efi"; cp "$S/shim/mmx64.efi" "$I/EFI/BOOT/"
+truncate -s 12M "$W/efi.img"; mkfs.vfat -n KANKAEFI "$W/efi.img" >/dev/null; mcopy -s -i "$W/efi.img" "$I/EFI" ::
+xorriso -as mkisofs -quiet -r -J -joliet-long -V KANKAOS -iso-level 3 -o "$O" \
+    --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img -partition_offset 16 --mbr-force-bootable \
+    -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$W/efi.img" -appended_part_as_gpt -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
+    -c /boot/boot.cat -b /boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+    -eltorito-alt-boot -e '--interval:appended_partition_2:::' -no-emul-boot "$I"
+echo "Left over: $W"

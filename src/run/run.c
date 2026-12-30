@@ -55,7 +55,7 @@ static gboolean toast_tick(gpointer left) {
 }
 static int toast(const char *name) {
     if (!gtk_init_check(NULL, NULL)) return 0;
-    kanka_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 120;
+    kanka_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 360;
     l = gtk_label_new(t); g_free(t); gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE); gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
     gtk_container_set_border_width(GTK_CONTAINER(w), 16); gtk_container_add(GTK_CONTAINER(w), l);
     GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default()); if (!m) m = gdk_display_get_monitor(gdk_display_get_default(), 0);
@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
         a[n++] = "kanka-term"; a[n++] = "--keep"; a[n++] = "-x"; a[n++] = argv[0]; a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
         execvp(a[0], a); explain("The terminal did not start", g_strerror(errno)); return 1;
     }
+    pid_t tp = 0;     /* say so at once, the rest takes a moment */
+    if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { execlp("kanka-run", "kanka-run", "--toast", shown, (char *)NULL); _exit(0); } }
     bool vk = good_vulkan();
     const char *user = g_getenv("WINEDLLOVERRIDES");
     char *ov = g_strdup_printf("%s%sd3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=%s;winemenubuilder.exe=b", user ? user : "", user ? ";" : "", vk ? "n,b" : "b");
@@ -113,8 +115,6 @@ int main(int argc, char **argv) {
         execvp(a[0], a); dprintf(2, "KANKA-NOWINE\n"); _exit(126);
     }
     close(p[1]); if (pid < 0) return 1;
-    pid_t tp = 0;
-    if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { close(p[0]); execlp("kanka-run", "kanka-run", "--toast", shown, (char *)NULL); _exit(0); } }
     /* keep the end of what Wine says; helpers of the program may hold the pipe after it ended */
     GString *log = g_string_new(NULL); int st = 0; bool ended = false; fcntl(p[0], F_SETFL, O_NONBLOCK);
     while (!ended) {

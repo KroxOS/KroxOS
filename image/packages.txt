@@ -8,6 +8,6 @@ libgtk-3-0t64 libvte-2.91-0 adwaita-icon-theme librsvg2-common shared-mime-info
 fonts-dejavu-core fonts-liberation fonts-jetbrains-mono
 udisks2 ntfs-3g exfatprogs dosfstools pciutils usbutils less nano htop curl unzip file procps
 wine wine64 wine32:i386
-libgl1-mesa-dri:i386 libglx-mesa0:i386 mesa-vulkan-drivers:i386 libgnutls30t64:i386 libpulse0:i386
+libgl1 libgl1:i386 libegl1 libegl1:i386 libgl1-mesa-dri:i386 libglx-mesa0:i386 mesa-vulkan-drivers:i386 libgnutls30t64:i386 libpulse0:i386
 libgnutls30t64 libpulse0 libasound2-plugins libasound2-plugins:i386 libfreetype6:i386 libxcomposite1:i386
 libxcursor1:i386 libxi6:i386 libxrandr2:i386 libxinerama1:i386 libxrender1:i386

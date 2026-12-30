@@ -237,7 +237,7 @@ static gboolean disks(gpointer u) { (void)u; const char *a[] = { "lsblk", "-P", 
 static void mounted(gboolean ok, const char *out, gpointer u) {
     (void)u; const char *at = ok ? strstr(out, " at ") : NULL;
     if (at) { char *p = g_strchomp(g_strdup(at + 4)); size_t l = strlen(p); if (l && p[l - 1] == '.' && !g_file_test(p, G_FILE_TEST_IS_DIR)) p[l - 1] = 0; go(p, TRUE); g_free(p); disks(NULL); }
-    else say("This disk cannot be opened", "It may be encrypted, asleep under Windows (fast startup), or in a format KankaOS cannot read. Nothing on it was changed.");
+    else say("This disk cannot be opened", "It may be encrypted, not shut down properly (start its own system once and shut it down), or in a format KankaOS cannot read. Nothing on it was changed.");
 }
 static void on_side(GtkListBox *b, GtkListBoxRow *r, gpointer u) {
     (void)b; (void)u; Place *p = g_object_get_data(G_OBJECT(r), "place"); if (!p) return;
