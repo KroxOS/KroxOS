@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Type commands
+Exec=kanka-term
+Icon=utilities-terminal

@@ -1,0 +1,12 @@
+#!/bin/sh
+# The session: one shell keeps the window manager and the bar alive.
+export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24 GTK_A11Y=none NO_AT_BRIDGE=1 GTK_THEME=Adwaita:dark
+setxkbmap -layout "tr,us" 2>/dev/null
+xsetroot -solid '#0c0a0b'; xset -b; xset s 900 dpms 900 900 900 2>/dev/null
+systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
+keep() { # restart it if it dies, but not in a mad loop
+    while :; do s=$(date +%s); "$@"; [ $(( $(date +%s) - s )) -lt 2 ] && sleep 1; done
+}
+keep kanka-bar &
+[ -x "$HOME/.kanka-start" ] && "$HOME/.kanka-start" &
+keep kanka-wm

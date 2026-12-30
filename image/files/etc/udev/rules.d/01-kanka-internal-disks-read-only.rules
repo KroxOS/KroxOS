@@ -1,0 +1,9 @@
+# KankaOS never writes to the disks inside the computer. The kernel itself refuses.
+# USB sticks and memory cards stay writable.
+ACTION!="add|change", GOTO="kanka_end"
+SUBSYSTEM!="block", GOTO="kanka_end"
+KERNEL!="sd*|nvme*|vd*|hd*|xvd*|mmcblk*", GOTO="kanka_end"
+SUBSYSTEMS=="usb", GOTO="kanka_end"
+KERNEL=="mmcblk*", SUBSYSTEMS=="mmc", ATTRS{type}=="SD", GOTO="kanka_end"
+RUN+="/usr/sbin/blockdev --setro /dev/%k"
+LABEL="kanka_end"

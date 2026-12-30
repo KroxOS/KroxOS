@@ -1,0 +1,126 @@
+/* kanka-settings [screen|sound|wifi|keyboard|about] */
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "theme.h"
+static GtkWidget *win, *stack, *wifi_list, *wifi_note, *vol, *vol_note, *mute, *modes, *ramv; static gboolean quiet;
+typedef void (*Done)(gboolean, const char *, gpointer); typedef struct { Done f; gpointer u; } Call;
+static void ran(GObject *o, GAsyncResult *r, gpointer p) {
+    Call *c = p; char *out = NULL, *err = NULL; gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), r, &out, &err, NULL) && g_subprocess_get_successful(G_SUBPROCESS(o));
+    if (c->f) c->f(ok, ok ? out : err ? err : "", c->u);
+    g_free(out); g_free(err); g_free(c); g_object_unref(o);
+}
+static void run(Done f, gpointer u, const char *const *argv) {
+    GSubprocess *s = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, NULL); if (!s) { if (f) f(FALSE, "", u); return; }
+    Call *c = g_new(Call, 1); c->f = f; c->u = u; g_subprocess_communicate_utf8_async(s, NULL, NULL, ran, c);
+}
+#define RUN(f, u, ...) do { const char *a_[] = { __VA_ARGS__, NULL }; run(f, u, a_); } while (0)
+static GtkWidget *text(const char *t, const char *cls) { GtkWidget *l = gtk_label_new(t); gtk_label_set_xalign(GTK_LABEL(l), 0); gtk_label_set_line_wrap(GTK_LABEL(l), TRUE); if (cls) kanka_cls(l, cls); return l; }
+static GtkWidget *page(const char *id, const char *title) { GtkWidget *b = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14); gtk_container_set_border_width(GTK_CONTAINER(b), 26); gtk_box_pack_start(GTK_BOX(b), text(title, "big"), FALSE, FALSE, 0); gtk_stack_add_titled(GTK_STACK(stack), b, id, title); return b; }
+static void clear(GtkWidget *c) { GList *k = gtk_container_get_children(GTK_CONTAINER(c)); for (GList *l = k; l; l = l->next) gtk_widget_destroy(l->data); g_list_free(k); }
+
+/* screen */
+static char *out_name, *old_mode; static int keep_left; static GtkWidget *keep_dlg;
+static void ask_modes(void);
+static gboolean keep_tick(gpointer l) { if (!keep_dlg) return FALSE; if (--keep_left <= 0) { gtk_dialog_response(GTK_DIALOG(keep_dlg), GTK_RESPONSE_CANCEL); return FALSE; } char *t = g_strdup_printf("Going back in %d seconds.", keep_left); gtk_label_set_text(GTK_LABEL(l), t); g_free(t); return TRUE; }
+static void mode_set(gboolean ok, const char *o, gpointer u) {
+    (void)o; (void)u; if (!ok) { kanka_say(GTK_WINDOW(win), "The screen refused that size", "Nothing was changed.", "OK", NULL); ask_modes(); return; }
+    /* a black screen fixes itself */
+    keep_dlg = gtk_dialog_new_with_buttons("Keep this size?", GTK_WINDOW(win), GTK_DIALOG_MODAL, "Go back", GTK_RESPONSE_CANCEL, NULL); kanka_cls(gtk_dialog_add_button(GTK_DIALOG(keep_dlg), "Keep", GTK_RESPONSE_OK), "go");
+    GtkWidget *b = gtk_dialog_get_content_area(GTK_DIALOG(keep_dlg)), *l = text("Going back in 12 seconds.", NULL); gtk_container_set_border_width(GTK_CONTAINER(b), 20); gtk_box_pack_start(GTK_BOX(b), l, FALSE, FALSE, 10); gtk_widget_show_all(keep_dlg);
+    keep_left = 12; guint id = g_timeout_add_seconds(1, keep_tick, l); int r = gtk_dialog_run(GTK_DIALOG(keep_dlg)); if (keep_left > 0) g_source_remove(id); gtk_widget_destroy(keep_dlg); keep_dlg = NULL;
+    if (r != GTK_RESPONSE_OK && old_mode) RUN(NULL, NULL, "xrandr", "--output", out_name, "--mode", old_mode);
+    g_timeout_add(600, (GSourceFunc)(void (*)(void))ask_modes, NULL);
+}
+static void on_mode(GtkComboBox *c, gpointer u) { (void)u; if (quiet) return; char *m = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(c)); if (m && out_name && g_strcmp0(m, old_mode)) RUN(mode_set, NULL, "xrandr", "--output", out_name, "--mode", m); g_free(m); }
+static void got_modes(gboolean ok, const char *o, gpointer u) {
+    (void)u; if (!ok) return;
+    quiet = TRUE; gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(modes)); char **l = g_strsplit(o, "\n", -1); gboolean in = FALSE; int n = 0; char *last = NULL; g_clear_pointer(&out_name, g_free);
+    for (int i = 0; l[i]; i++) {
+        if (l[i][0] != ' ') { if (out_name) in = FALSE; else if (strstr(l[i], " connected")) { in = TRUE; out_name = g_strndup(l[i], strcspn(l[i], " ")); } continue; }
+        if (!in) continue;
+        char *t = g_strstrip(g_strdup(l[i])), *m = g_strndup(t, strcspn(t, " ")); if (strchr(m, 'x') && g_strcmp0(m, last)) { gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(modes), m); if (strchr(t, '*')) { gtk_combo_box_set_active(GTK_COMBO_BOX(modes), n); g_free(old_mode); old_mode = g_strdup(m); } n++; g_free(last); last = g_strdup(m); }
+        g_free(m); g_free(t);
+    }
+    g_free(last); g_strfreev(l); quiet = FALSE;
+}
+static void ask_modes(void) { RUN(got_modes, NULL, "xrandr", "--query"); }
+
+/* sound */
+static void got_vol(gboolean ok, const char *o, gpointer u) {
+    (void)u; const char *v = ok ? strstr(o, "Volume: ") : NULL; quiet = TRUE; gtk_widget_set_sensitive(vol, v != NULL); gtk_widget_set_sensitive(mute, v != NULL);
+    if (v) { gtk_range_set_value(GTK_RANGE(vol), round(g_ascii_strtod(v + 8, NULL) * 100)); gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(mute), strstr(o, "MUTED") != NULL); }
+    gtk_label_set_text(GTK_LABEL(vol_note), v ? "You can also scroll on the sound part of the bar." : "No speakers or headphones were found."); quiet = FALSE;
+}
+static void on_vol(GtkRange *r, gpointer u) { (void)u; if (quiet) return; char *t = g_strdup_printf("%d%%", (int)gtk_range_get_value(r)); RUN(NULL, NULL, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", t); g_free(t); }
+static void on_mute(GtkToggleButton *b, gpointer u) { (void)u; if (!quiet) RUN(NULL, NULL, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", gtk_toggle_button_get_active(b) ? "1" : "0"); }
+
+/* wifi */
+static void scan(gboolean fresh);
+static void joined(gboolean ok, const char *o, gpointer u) {
+    if (ok) { char *t = g_strdup_printf("Connected to %s", (char *)u); gtk_label_set_text(GTK_LABEL(wifi_note), t); g_free(t); }
+    else { gtk_label_set_text(GTK_LABEL(wifi_note), "Not connected"); kanka_say(GTK_WINDOW(win), "Could not connect", strstr(o, "ecrets") || strstr(o, "property is invalid") ? "The password is wrong. Check capital letters and the TR/US layout on the bar." : "The network did not answer. Move closer or try again.", "OK", NULL); RUN(NULL, NULL, "nmcli", "connection", "delete", "id", (char *)u); }
+    g_free(u); scan(FALSE);
+}
+static void join(GtkWidget *b, gpointer u) {
+    (void)u; const char *ssid = g_object_get_data(G_OBJECT(b), "ssid"); gboolean open = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(b), "open")); char *pw = NULL;
+    if (!open) {
+        GtkWidget *dl = gtk_dialog_new_with_buttons(ssid, GTK_WINDOW(win), GTK_DIALOG_MODAL, "Cancel", GTK_RESPONSE_CANCEL, NULL), *e = gtk_entry_new(), *bx = gtk_dialog_get_content_area(GTK_DIALOG(dl)), *sh = gtk_check_button_new_with_label("Show password");
+        kanka_cls(gtk_dialog_add_button(GTK_DIALOG(dl), "Connect", GTK_RESPONSE_OK), "go"); gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_OK); gtk_entry_set_visibility(GTK_ENTRY(e), FALSE); gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE); gtk_entry_set_width_chars(GTK_ENTRY(e), 32);
+        g_object_bind_property(sh, "active", e, "visibility", G_BINDING_DEFAULT); gtk_container_set_border_width(GTK_CONTAINER(bx), 18); gtk_box_set_spacing(GTK_BOX(bx), 12); gtk_box_pack_start(GTK_BOX(bx), text("Wi-Fi password", NULL), FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(bx), e, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(bx), sh, FALSE, FALSE, 0); gtk_widget_show_all(dl);
+        if (gtk_dialog_run(GTK_DIALOG(dl)) == GTK_RESPONSE_OK) pw = g_strdup(gtk_entry_get_text(GTK_ENTRY(e))); gtk_widget_destroy(dl); if (!pw) return;
+    }
+    char *t = g_strdup_printf("Connecting to %s...", ssid), *id = g_strdup(ssid); gtk_label_set_text(GTK_LABEL(wifi_note), t); g_free(t);
+    if (pw) RUN(joined, id, "nmcli", "device", "wifi", "connect", ssid, "password", pw); else RUN(joined, id, "nmcli", "device", "wifi", "connect", ssid);
+    g_free(pw);
+}
+static void got_wifi(gboolean ok, const char *o, gpointer u) {
+    (void)u; clear(wifi_list); int n = 0; GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL); char **l = g_strsplit(ok ? o : "", "\n", -1);
+    for (int i = 0; l[i]; i++) { /* IN-USE:SIGNAL:SECURITY:SSID, with \: inside names */
+        char *f[4] = { l[i], NULL, NULL, NULL }; int k = 1; for (char *c = l[i]; *c && k < 4; c++) { if (*c == '\\' && c[1]) c++; else if (*c == ':') { *c = 0; f[k++] = c + 1; } }
+        if (!f[3] || !*f[3]) continue;
+        char *s = g_strcompress(f[3]), *vs = g_utf8_make_valid(s, -1); if (!g_hash_table_add(seen, g_strdup(s))) { g_free(s); g_free(vs); continue; }
+        GtkWidget *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12), *nm = text(vs, NULL); gboolean on = f[0][0] == '*', op = !*f[2]; int sig = atoi(f[1]);
+        char *d = g_strdup_printf("%s, %s", sig > 66 ? "strong" : sig > 33 ? "fine" : "weak", op ? "open" : "password"); GtkWidget *bt = gtk_button_new_with_label(on ? "Connected" : "Connect"); gtk_widget_set_sensitive(bt, !on);
+        g_object_set_data_full(G_OBJECT(bt), "ssid", s, g_free); g_object_set_data(G_OBJECT(bt), "open", GINT_TO_POINTER(op)); g_signal_connect(bt, "clicked", G_CALLBACK(join), NULL);
+        gtk_box_pack_start(GTK_BOX(b), nm, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), text(d, "muted"), TRUE, TRUE, 0); gtk_box_pack_start(GTK_BOX(b), bt, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(wifi_list), b, FALSE, FALSE, 0); g_free(d); g_free(vs); n++;
+    }
+    if (!n) gtk_label_set_text(GTK_LABEL(wifi_note), "No Wi-Fi networks found. A network cable works without any setup.");
+    else if (g_str_has_prefix(gtk_label_get_text(GTK_LABEL(wifi_note)), "Looking") || g_str_has_prefix(gtk_label_get_text(GTK_LABEL(wifi_note)), "No ")) gtk_label_set_text(GTK_LABEL(wifi_note), "");
+    g_hash_table_destroy(seen); g_strfreev(l); gtk_widget_show_all(wifi_list);
+}
+static void scan(gboolean fresh) { if (fresh) gtk_label_set_text(GTK_LABEL(wifi_note), "Looking for networks..."); RUN(got_wifi, NULL, "nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", fresh ? "yes" : "auto"); }
+static void rescan(void) { scan(TRUE); }
+
+/* keyboard */
+static void on_layout(GtkComboBox *c, gpointer u) { (void)u; const char *id = gtk_combo_box_get_active_id(c); if (id) RUN(NULL, NULL, "setxkbmap", "-layout", id); }
+
+/* about */
+static gboolean ram(gpointer u) {
+    (void)u; char *s = NULL; long t = 0, a = 0; if (!g_file_get_contents("/proc/meminfo", &s, NULL, NULL)) return FALSE;
+    char *p = strstr(s, "MemTotal:"); if (p) t = strtol(p + 9, NULL, 10); p = strstr(s, "MemAvailable:"); if (p) a = strtol(p + 13, NULL, 10); g_free(s);
+    char *o = g_strdup_printf("%ld MB of %ld MB in use", (t - a) / 1024, t / 1024); gtk_label_set_text(GTK_LABEL(ramv), o); g_free(o); return TRUE;
+}
+static char *field(const char *f, const char *k) { char *s = NULL, *r = NULL; if (g_file_get_contents(f, &s, NULL, NULL)) { char *p = strstr(s, k); if (p && (p = strchr(p, ':'))) r = g_strstrip(g_strndup(p + 1, strcspn(p + 1, "\n"))); } g_free(s); return r ? r : g_strdup("Unknown"); }
+static void row(GtkWidget *g, int y, const char *k, GtkWidget *v) { gtk_grid_attach(GTK_GRID(g), text(k, "muted"), 0, y, 1, 1); gtk_grid_attach(GTK_GRID(g), v, 1, y, 1, 1); }
+
+int main(int argc, char **argv) {
+    gtk_init(&argc, &argv); kanka_theme(); win = gtk_window_new(GTK_WINDOW_TOPLEVEL); gtk_window_set_title(GTK_WINDOW(win), "Settings"); gtk_window_set_default_size(GTK_WINDOW(win), 780, 480); gtk_window_set_icon_name(GTK_WINDOW(win), "preferences-system");
+    GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *sb = kanka_cls(gtk_stack_sidebar_new(), "side"), *b, *w, *g; stack = gtk_stack_new(); gtk_stack_sidebar_set_stack(GTK_STACK_SIDEBAR(sb), GTK_STACK(stack)); gtk_widget_set_size_request(sb, 180, -1);
+    gtk_box_pack_start(GTK_BOX(h), sb, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(h), stack, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(win), h);
+    b = page("screen", "Screen"); gtk_box_pack_start(GTK_BOX(b), text("Size", "muted"), FALSE, FALSE, 0); modes = gtk_combo_box_text_new(); gtk_widget_set_halign(modes, GTK_ALIGN_START); gtk_box_pack_start(GTK_BOX(b), modes, FALSE, FALSE, 0); g_signal_connect(modes, "changed", G_CALLBACK(on_mode), NULL);
+    b = page("sound", "Sound"); gtk_box_pack_start(GTK_BOX(b), text("Volume", "muted"), FALSE, FALSE, 0); vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1); gtk_box_pack_start(GTK_BOX(b), vol, FALSE, FALSE, 0); mute = gtk_check_button_new_with_label("Mute"); gtk_box_pack_start(GTK_BOX(b), mute, FALSE, FALSE, 0); vol_note = text("", "muted"); gtk_box_pack_start(GTK_BOX(b), vol_note, FALSE, FALSE, 0);
+    g_signal_connect(vol, "value-changed", G_CALLBACK(on_vol), NULL); g_signal_connect(mute, "toggled", G_CALLBACK(on_mute), NULL);
+    b = page("wifi", "Wi-Fi"); wifi_note = text("", "muted"); gtk_box_pack_start(GTK_BOX(b), wifi_note, FALSE, FALSE, 0); w = gtk_scrolled_window_new(NULL, NULL); wifi_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); gtk_container_add(GTK_CONTAINER(w), wifi_list); gtk_box_pack_start(GTK_BOX(b), w, TRUE, TRUE, 0);
+    w = gtk_button_new_with_label("Look again"); gtk_widget_set_halign(w, GTK_ALIGN_START); g_signal_connect_swapped(w, "clicked", G_CALLBACK(rescan), NULL); gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 0);
+    b = page("keyboard", "Keyboard"); gtk_box_pack_start(GTK_BOX(b), text("Layouts", "muted"), FALSE, FALSE, 0); w = gtk_combo_box_text_new(); gtk_widget_set_halign(w, GTK_ALIGN_START); gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), "tr,us", "Turkish Q, then US"); gtk_combo_box_text_append(GTK_COMBO_BOX_TEXT(w), "tr(f),us", "Turkish F, then US");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(w), 0); g_signal_connect(w, "changed", G_CALLBACK(on_layout), NULL); gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), text("Switch between the two with Super + Space, or click TR on the bar.", "muted"), FALSE, FALSE, 0);
+    g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 8); static const char *ks[][2] = { { "Super", "Apps" }, { "Super + E", "Files" }, { "Super + T", "Terminal" }, { "Super + Up", "Maximize" }, { "Super + Left or Right", "Half the screen" }, { "Super + D", "Show the desktop" }, { "Super + Esc", "Kill a frozen program" }, { "Alt + Tab", "Next window" } };
+    for (int i = 0; i < 8; i++) row(g, i, ks[i][0], text(ks[i][1], NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 8);
+    b = page("about", "About"); gtk_box_pack_start(GTK_BOX(b), text("KankaOS 0.1", "huge"), FALSE, FALSE, 0); g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 10); ramv = text("", NULL); row(g, 0, "RAM", ramv);
+    char *c = field("/proc/cpuinfo", "model name"), *kv = NULL; row(g, 1, "Processor", text(c, NULL)); if (!g_file_get_contents("/proc/sys/kernel/osrelease", &kv, NULL, NULL)) kv = g_strdup("Unknown"); g_strstrip(kv); char *kt = g_strconcat("Linux ", kv, NULL); row(g, 2, "Kernel", text(kt, NULL)); row(g, 3, "Built on", text("Ubuntu 24.04 packages, Wine", NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(b), text("You are running from the USB stick or disc. Everything you save here is gone after a restart unless you copy it to another USB stick.", "muted"), FALSE, FALSE, 10);
+    ram(NULL); g_timeout_add_seconds(2, ram, NULL); ask_modes(); RUN(got_vol, NULL, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"); scan(TRUE);
+    g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); if (argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1])) gtk_stack_set_visible_child_name(GTK_STACK(stack), argv[1]);
+    gtk_main(); return 0;
+}

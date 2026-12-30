@@ -1,0 +1,140 @@
+/* kanka-run FILE [ARGS]: opens a Windows program, or says in plain words why it cannot. */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "../apps/theme.h"
+#include "pe.h"
+
+static void explain(const char *head, const char *text) {
+    if (gtk_init_check(NULL, NULL)) { kanka_theme(); kanka_say(NULL, head, text, "OK", NULL); }
+    else fprintf(stderr, "%s\n%s\n", head, text);
+}
+/* DXVK needs a real graphics card with Vulkan 1.3. Asked once per session. */
+static bool good_vulkan(void) {
+    const char *force = g_getenv("KANKA_DXVK"); if (force) return force[0] == '1';
+    char *note = g_build_filename(g_get_user_runtime_dir(), "kanka-vulkan", NULL), *old = NULL; bool ok = false;
+    if (g_file_get_contents(note, &old, NULL, NULL)) ok = old[0] == '1';
+    else {
+        char *out = NULL, *argv[] = { "timeout", "10", "vulkaninfo", "--summary", NULL };
+        if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL) && out) {
+            char **g = g_strsplit(out, "GPU", -1);
+            for (int i = 1; g[i]; i++) {
+                int maj = 0, min = 0; char *v = strstr(g[i], "apiVersion"); if (v && (v = strchr(v, '='))) sscanf(v, "= %d.%d", &maj, &min);
+                if (!strstr(g[i], "DEVICE_TYPE_CPU") && strstr(g[i], "DEVICE_TYPE_") && (maj > 1 || (maj == 1 && min >= 3))) ok = true;
+            }
+            g_strfreev(g);
+        }
+        g_free(out); g_file_set_contents(note, ok ? "1" : "0", 1, NULL);
+    }
+    g_free(old); g_free(note); return ok;
+}
+static bool anticheat(const char *dir) {
+    GDir *q = g_dir_open(dir, 0, NULL); const char *n; bool r = false;
+    while (q && (n = g_dir_read_name(q))) { char *l = g_ascii_strdown(n, -1); r |= strstr(l, "easyanticheat") || strstr(l, "battleye") || strstr(l, "vanguard"); g_free(l); }
+    if (q) g_dir_close(q);
+    return r;
+}
+
+/* ---- "Opening ..." while Wine starts ---- */
+static int toast_windows = -1;
+static int count_windows(void) {
+    GdkAtom t; int f, n; guchar *v = NULL;
+    if (!gdk_property_get(gdk_get_default_root_window(), gdk_atom_intern("_NET_CLIENT_LIST", FALSE), GDK_NONE, 0, 4096, FALSE, &t, &f, &n, &v)) return 0;
+    g_free(v); return n;
+}
+static gboolean toast_tick(gpointer left) {
+    int *l = left, n = count_windows();
+    if (n > toast_windows || getppid() == 1 || --*l <= 0) { gtk_main_quit(); return FALSE; }
+    toast_windows = n; return TRUE;
+}
+static int toast(const char *name) {
+    if (!gtk_init_check(NULL, NULL)) return 0;
+    kanka_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 120;
+    l = gtk_label_new(t); g_free(t); gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE); gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
+    gtk_container_set_border_width(GTK_CONTAINER(w), 16); gtk_container_add(GTK_CONTAINER(w), l);
+    GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default()); if (!m) m = gdk_display_get_monitor(gdk_display_get_default(), 0);
+    GdkRectangle r = { 0, 0, 800, 600 }; if (m) gdk_monitor_get_geometry(m, &r);
+    GtkRequisition q; gtk_widget_show_all(l); gtk_widget_get_preferred_size(w, NULL, &q);
+    gtk_window_move(GTK_WINDOW(w), r.x + (r.width - q.width) / 2, r.y + r.height - 110);
+    toast_windows = count_windows(); gtk_widget_show_all(w); g_timeout_add(250, toast_tick, &left); gtk_main(); return 0;
+}
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
+
+int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--toast")) return toast(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "--check")) {     /* for the tests */
+        static const char *k[] = { "win64", "win32", "arm", "dos", "library", "driver", "efi", "broken", "not", "noread" };
+        PeInfo i = pe_check(argv[2]); printf("%s%s%s\n", k[i.kind], i.console ? " console" : "", i.dotnet ? " dotnet" : ""); return 0;
+    }
+    if (argc < 2) { fputs("usage: kanka-run program.exe [arguments]\n", stderr); return 2; }
+    char *path = g_canonicalize_filename(argv[1], NULL), *dir = g_path_get_dirname(path), *name = g_path_get_basename(path), *low = g_ascii_strdown(name, -1);
+    char *shown = g_filename_display_name(name), *why = NULL;
+    bool msi = g_str_has_suffix(low, ".msi"), bat = g_str_has_suffix(low, ".bat") || g_str_has_suffix(low, ".cmd"), lnk = g_str_has_suffix(low, ".lnk");
+    PeInfo pe = { PE_WIN64, bat, false };
+    if (!msi && !bat && !lnk) pe = pe_check(path); else if (access(path, R_OK)) pe.kind = PE_NOREAD;
+    switch (pe.kind) {
+    case PE_ARM: why = "It is made for ARM computers. Look for the x64 or 64-bit version on the maker's site."; break;
+    case PE_DOS: why = "It is a program for MS-DOS or very old Windows (16-bit). KankaOS runs 32-bit and 64-bit Windows programs."; break;
+    case PE_LIBRARY: why = "This is a part of another program, not a program itself. Look for a different .exe in the same folder."; break;
+    case PE_DRIVER: why = "This is a Windows driver. KankaOS has its own drivers, so you do not need it."; break;
+    case PE_EFI: why = "This starts before an operating system does, so no operating system can open it."; break;
+    case PE_BROKEN: why = "The file is damaged or was not downloaded completely. Download it again."; break;
+    case PE_NOT: why = "It has the name of a Windows program, but there is something else inside."; break;
+    case PE_NOREAD: why = "The file cannot be read. It may have been moved, or the USB stick was pulled out."; break;
+    default: break;
+    }
+    if (why) { char *h = g_strdup_printf("%s cannot be opened", shown); explain(h, why); return 1; }
+
+    if (pe.console && !isatty(0) && !g_getenv("KANKA_IN_TERM")) { /* a text program needs a terminal to be seen in */
+        g_setenv("KANKA_IN_TERM", "1", TRUE); char **a = g_new0(char *, (gsize)argc + 5); int n = 0;
+        a[n++] = "kanka-term"; a[n++] = "--keep"; a[n++] = "-x"; a[n++] = argv[0]; a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
+        execvp(a[0], a); explain("The terminal did not start", g_strerror(errno)); return 1;
+    }
+    bool vk = good_vulkan();
+    const char *user = g_getenv("WINEDLLOVERRIDES");
+    char *ov = g_strdup_printf("%s%sd3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=%s;winemenubuilder.exe=b", user ? user : "", user ? ";" : "", vk ? "n,b" : "b");
+    g_setenv("WINEDLLOVERRIDES", ov, TRUE); g_setenv("WINEDEBUG", "fixme-all", FALSE); g_setenv("DXVK_LOG_LEVEL", "none", FALSE); g_setenv("DXVK_LOG_PATH", "none", FALSE);
+    if (chdir(dir)) {}
+
+    int p[2]; if (pipe2(p, O_CLOEXEC)) return 1;
+    double t0 = now(); pid_t pid = fork();
+    if (pid == 0) {
+        if (!pe.console) { int z = open("/dev/null", O_RDWR); dup2(z, 0); dup2(z, 1); }
+        dup2(p[1], 2); char **a = g_new0(char *, (gsize)argc + 5); int n = 0; a[n++] = "wine";
+        if (msi) { a[n++] = "msiexec"; a[n++] = "/i"; } else if (bat) { a[n++] = "cmd"; a[n++] = "/c"; } else if (lnk) { a[n++] = "start"; a[n++] = "/wait"; a[n++] = "/unix"; }
+        a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
+        execvp(a[0], a); dprintf(2, "KANKA-NOWINE\n"); _exit(126);
+    }
+    close(p[1]); if (pid < 0) return 1;
+    pid_t tp = 0;
+    if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { close(p[0]); execlp("kanka-run", "kanka-run", "--toast", shown, (char *)NULL); _exit(0); } }
+    /* keep the end of what Wine says; helpers of the program may hold the pipe after it ended */
+    GString *log = g_string_new(NULL); int st = 0; bool ended = false; fcntl(p[0], F_SETFL, O_NONBLOCK);
+    while (!ended) {
+        struct pollfd f = { p[0], POLLIN, 0 }; char b[4096]; ssize_t n;
+        int pr = poll(&f, 1, 500); if (pr > 0 && (f.revents & POLLHUP) && !(f.revents & POLLIN)) usleep(200000);
+        while ((n = read(p[0], b, sizeof b)) > 0) {
+            if (pe.console) { if (write(2, b, (size_t)n) < 0) {} }
+            g_string_append_len(log, b, n); if (log->len > 200000) g_string_erase(log, 0, 100000);
+        }
+        pid_t w = waitpid(pid, &st, WNOHANG); if (w == pid || (w < 0 && errno == ECHILD)) ended = true;
+        while (tp && waitpid(tp, NULL, WNOHANG) == tp) tp = 0;
+    }
+    if (tp) { kill(tp, SIGTERM); waitpid(tp, NULL, 0); }
+    double took = now() - t0; int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    if (code == 0 || pe.console) return code;
+    char *head = g_strdup_printf("%s did not start", shown), *text = NULL, *miss = strstr(log->str, "err:module:import_dll Library ");
+    if (strstr(log->str, "KANKA-NOWINE")) text = g_strdup("The part of the system that runs Windows programs is missing.");
+    else if (miss) { miss += strlen("err:module:import_dll Library "); size_t l = strcspn(miss, " \n"); text = g_strdup_printf("It needs %.*s, which is not on this system. If the program came as a .zip, extract all of it first. Otherwise install what the maker lists under requirements, often \"Visual C++ Redistributable\".", (int)l, miss); }
+    else if (took < 20 && anticheat(dir)) text = g_strdup("It uses an anti-cheat that only accepts real Windows. That cannot be fixed from here.");
+    else if (took < 20) text = g_strdup_printf("It closed right after starting, with error %d. Not every Windows program works here yet; an older or 32-bit version sometimes does.", code);
+    if (text) explain(head, text);
+    return code;
+}

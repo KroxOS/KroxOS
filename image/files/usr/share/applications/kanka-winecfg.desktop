@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Windows settings
+Comment=How .exe programs run
+Exec=winecfg
+Icon=preferences-other
