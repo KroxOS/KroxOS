@@ -17,7 +17,7 @@ static i64 fread_(File *f, void *u, size_t n, u64 *pos) {
 }
 static i64 fwrite_(File *f, const void *u, size_t n, u64 *pos) {
     if (!(f->flags & O_ACC) || f->flags & O_PATH) return -EBADF; if (!user_ok(u, n)) return -EFAULT; n = MIN(n, 0x7ffff000ul);
-    if (f->ops) return f->ops->write ? f->ops->write(f, u, n, pos) : -EINVAL; if (!f->n) return -EINVAL; if (f->n->gen) { if (f->n->arg2 == 4) { char b[17] = { 0 }; if (copy_in(b, u, MIN(n, 15ul))) return -EFAULT; char *e = strchr(b, '\n'); if (e) *e = 0; Proc *p = proc_find(f->n->arg); if (p) memcpy(p->comm, b, 16); } return (i64)n; }
+    if (f->ops) return f->ops->write ? f->ops->write(f, u, n, pos) : -EINVAL; if (!f->n) return -EINVAL; if (f->n->gen) { if ((f->n->arg2 & 255) == 4 && f->n->arg) { char b[17] = { 0 }; if (copy_in(b, u, MIN(n, 15ul))) return -EFAULT; char *e = strchr(b, '\n'); if (e) *e = 0; Proc *p = proc_find(f->n->arg); if (p) memcpy(p->comm, b, 16); } return (i64)n; }
     if (f->flags & O_APPEND) *pos = f->n->size; i64 r = node_write(f->n, u, n, *pos, true); if (r > 0) { *pos += (u64)r; if (f->n->dent) inotify_kick(f->n->dent->dir, 2, f->n->dent->name); } return r;
 }
 typedef struct { u64 b, n; } Iov;

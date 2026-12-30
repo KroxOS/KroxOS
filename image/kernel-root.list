@@ -34,6 +34,12 @@ usr/bin/sleep
 usr/bin/echo
 usr/bin/env
 usr/bin/id
+usr/bin/groups
+usr/bin/hostname
+usr/bin/more
+usr/bin/diff
+usr/bin/xargs
+usr/bin/htop
 usr/bin/whoami
 usr/bin/head
 usr/bin/tail
