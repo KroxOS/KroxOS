@@ -66,6 +66,8 @@ char *node_path(Node *n, char *b, size_t max) {
     for (; n != root; ) { Dent *d = n->dent; if (!d) return NULL; size_t l = strlen(d->name); if ((size_t)(e - b) < l + 1) return NULL; e -= l; memcpy(e, d->name, l); *--e = '/'; n = d->dir; }
     return e;
 }
+/* 4 read, 2 write, 1 run or go through */
+bool may(Node *n, int want) { if (!cur) return true; u32 u = cur->p->euid; if (PRIV(cur->p)) return !(want & 1) || (n->mode & S_FMT) == S_DIR || n->mode & 0111; u32 m = n->mode; m = n->uid == u ? m >> 6 : n->gid == cur->p->egid ? m >> 3 : m; return (m & (u32)want) == (u32)want; }
 /* Follows a path. dir/last: also where the last part lives, for making and removing. */
 i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dirp, char *last) {
     Node *at; char *buf = NULL; i64 e = 0; int links = 0; if (out) *out = NULL; if (dirp) *dirp = NULL;
@@ -77,7 +79,7 @@ i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dirp, char *
     for (;;) {
         while (*p == '/') p++;
         if (!*p) { if (out) *out = node_get(at); if (dirp) { *dirp = node_get(at); if (last) last[0] = 0; } break; }
-        if ((at->mode & S_FMT) != S_DIR) { e = -ENOTDIR; break; }
+        if ((at->mode & S_FMT) != S_DIR) { e = -ENOTDIR; break; } if (!may(at, 1)) { e = -EACCES; break; }
         size_t l = 0; while (p[l] && p[l] != '/') l++; if (l > 255) { e = -ENAMETOOLONG; break; } const char *rest = p + l; while (*rest == '/') rest++; bool fin = !*rest, slash = p[l] == '/';
         if (fin && dirp) { *dirp = node_get(at); if (last) { memcpy(last, p, l); last[l] = 0; } }
         Node *n; if (l == 1 && p[0] == '.') n = node_get(at); else if (l == 2 && p[0] == '.' && p[1] == '.') n = node_get(at == (cur && cur->p->fs ? cur->p->fs->root : root) || !at->parent ? at : at->parent); else n = dir_find(at, p, l);
@@ -132,17 +134,18 @@ Fdt *fdt_copy(Fdt *o) { Fdt *t = kmalloc(sizeof *t); int n = o->n; while (n && !
 void fdt_put(Fdt *t) { if (--t->ref) return; for (int i = 0; i < t->n; i++) if (t->f[i]) { File *f = t->f[i]; t->f[i] = NULL; if (f->n && f->n->locks) posix_unlock(f->n, cur->p); file_put(f); } kfree(t->f); kfree(t->cloexec); kfree(t); }
 i64 fifo_open(File *);
 i64 file_open(int dfd, const char *path, u32 fl, u32 mode, File **out) {
-    Node *n = NULL, *d = NULL; char last[256]; bool cre = fl & O_CREAT; i64 e = walk(dfd, path, !(fl & O_NOFOLLOW) && !(cre && fl & O_EXCL), &n, cre ? &d : NULL, last); if (e) return e;
-    if ((fl & O_TMPFILE) == O_TMPFILE) { node_put(n); n = node_new(S_REG | (mode & 07777)); n->nlink = 0; }
+    Node *n = NULL, *d = NULL; char last[256]; bool fresh = false, cre = fl & O_CREAT; i64 e = walk(dfd, path, !(fl & O_NOFOLLOW) && !(cre && fl & O_EXCL), &n, cre ? &d : NULL, last); if (e) return e;
+    if ((fl & O_TMPFILE) == O_TMPFILE) { node_put(n); n = node_new(S_REG | (mode & 07777)); n->nlink = 0; if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } fresh = true; }
     else if (cre) {
         if (n && fl & O_EXCL) { node_put(n); if (d) node_put(d); return -EEXIST; }
-        if (!n) { if (!d) return -ENOENT; if (d->lookup || d->dyn) { node_put(d); return -EACCES; } n = node_new(S_REG | (mode & 07777 & ~(cur ? cur->p->fs->umask : 0))); if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } e = dir_add(d, last, n); if (e) { node_put(n); node_put(d); return e; } inotify_kick(d, 0x100, last); }
+        if (!n) { if (!d) return -ENOENT; if (d->lookup || d->dyn || !may(d, 3)) { node_put(d); return -EACCES; } if (path[strlen(path) - 1] == '/') { node_put(d); return -EISDIR; } fresh = true; n = node_new(S_REG | (mode & 07777 & ~(cur ? cur->p->fs->umask : 0))); if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } e = dir_add(d, last, n); if (e) { node_put(n); node_put(d); return e; } inotify_kick(d, 0x100, last); }
         if (d) node_put(d);
     }
     if (!n) return -ENOENT;
     u32 t = n->mode & S_FMT; if (t == S_LNK && !(fl & O_PATH)) { node_put(n); return -ELOOP; }
     if (fl & O_DIRECTORY && t != S_DIR && (fl & O_TMPFILE) != O_TMPFILE) { node_put(n); return -ENOTDIR; }
     if (t == S_DIR && (fl & O_ACC || (cre && !(fl & O_PATH)))) { node_put(n); return -EISDIR; }
+    if (!fresh && !(fl & O_PATH) && !may(n, ((fl & O_ACC) != O_WRONLY ? 4 : 0) | (fl & O_ACC || fl & O_TRUNC ? 2 : 0))) { node_put(n); return -EACCES; }
     if (t == S_SOCK && !(fl & O_PATH)) { node_put(n); return -ENXIO; }
     if (fl & O_TRUNC && t == S_REG && !n->gen && fl & O_ACC) node_resize(n, 0);
     File *f = file_new(n->ops, n->priv, fl & ~(u32)(O_CREAT | O_EXCL | O_NOCTTY | O_TRUNC | O_CLOEXEC)); f->n = n; if (fl & O_PATH) f->ops = NULL; else if (t == S_FIFO) { e = fifo_open(f); if (e) { file_put(f); return e; } } else if (n->ops && n->ops->open) { e = n->ops->open(f); if (e) { f->ops = NULL; file_put(f); return e; } }

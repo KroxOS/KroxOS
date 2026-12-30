@@ -113,6 +113,9 @@ usr/share/applications/krox-settings.desktop
 usr/share/applications/krox-top.desktop
 usr/share/zoneinfo/Europe/Istanbul
 etc/ld.so.cache
+etc/services
+etc/protocols
+etc/hosts
 etc/passwd
 etc/group
 etc/nsswitch.conf

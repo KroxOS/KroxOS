@@ -75,7 +75,7 @@ typedef struct { int ref; struct File **f; u8 *cloexec; int n; } Fdt;
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
-typedef struct Proc { bool keep, caps;
+typedef struct Proc { bool keep, caps; u64 vt[2], viv[2];
     int pid, ppid, pgid, sid; struct Proc *parent; List kids, sib, all, threads; int nthreads; Mm *mm; Fdt *fd; Fs *fs; Sighand *sh; Pending pend;
     u32 uid, gid, euid, egid, suid, sgid; int code; bool zombie, stopped, stop_told, cont_told, dead_group, dumpable; struct Tty *tty; Wq wait; char comm[16]; char *exe; u64 ut, st, cut, cst, start; int exitsig; u64 rl[16][2]; List timers; u64 alarm, alarm_iv; int nice, oom; int refs; bool execed; int pdeath;
     struct Node *procdir;
@@ -140,3 +140,5 @@ enum { EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 
 
 #define PRIV(p) (!(p)->euid || (p)->caps)
 extern char trace_name[16];
+enum { EADDRNOTAVAIL = 99 };
+bool may(struct Node *, int);
