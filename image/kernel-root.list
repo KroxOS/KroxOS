@@ -121,3 +121,6 @@ etc/os-release
 etc/bash.bashrc
 etc/profile
 etc/default/locale
+etc/xdg/mimeapps.list
+usr/share/applications/krox-npp.desktop
+usr/share/applications/krox-run.desktop

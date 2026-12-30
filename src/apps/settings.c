@@ -1,4 +1,6 @@
+#include <stdbool.h>
 /* krox-settings [screen|sound|wifi|keyboard|about] */
+#include <sys/utsname.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,7 +168,7 @@ int main(int argc, char **argv) {
     g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 8); static const char *ks[][2] = { { "Super", "Apps" }, { "Super + E", "Files" }, { "Super + T", "Terminal" }, { "Super + Up", "Maximize" }, { "Super + Left or Right", "Half the screen" }, { "Super + D", "Show the desktop" }, { "Ctrl + Shift + Esc", "Task manager" }, { "Super + Esc", "Kill a frozen program" }, { "Alt + Tab", "Next window" } };
     for (int i = 0; i < 9; i++) row(g, i, ks[i][0], text(ks[i][1], NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 8);
     b = page("about", "About"); gtk_box_pack_start(GTK_BOX(b), text("KroxOS 0.2", "huge"), FALSE, FALSE, 0); g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 10); ramv = text("", NULL); row(g, 0, "RAM", ramv);
-    char *c = field("/proc/cpuinfo", "model name"), *kv = NULL; row(g, 1, "Processor", text(c, NULL)); if (!g_file_get_contents("/proc/sys/kernel/osrelease", &kv, NULL, NULL)) kv = g_strdup("Unknown"); g_strstrip(kv); char *kt = g_strconcat("Linux ", kv, NULL); row(g, 2, "Kernel", text(kt, NULL)); row(g, 3, "Built on", text("Ubuntu 24.04 packages, Wine", NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
+    char *c = field("/proc/cpuinfo", "model name"), *kv = NULL; row(g, 1, "Processor", text(c, NULL)); if (!g_file_get_contents("/proc/sys/kernel/osrelease", &kv, NULL, NULL)) kv = g_strdup("Unknown"); g_strstrip(kv); struct utsname un; bool own = !uname(&un) && !strcmp(un.sysname, "Krox"); char *kt = own ? g_strdup("Krox, our own") : g_strconcat("Linux ", kv, NULL); row(g, 2, "Kernel", text(kt, NULL)); row(g, 3, "Built on", text("Ubuntu 24.04 packages, Wine", NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(b), text("You are running from the USB stick or disc. Everything you save here is gone after a restart unless you copy it to another USB stick.", "muted"), FALSE, FALSE, 10);
     ram(NULL); g_timeout_add_seconds(2, ram, NULL); ask_modes(); RUN(got_vol, NULL, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@");
     g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); if (argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1])) gtk_stack_set_visible_child_name(GTK_STACK(stack), argv[1]);

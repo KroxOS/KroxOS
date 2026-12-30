@@ -1,5 +1,6 @@
 /* krox-run FILE [ARGS]: opens a Windows program, or says in plain words why it cannot. */
 #define _GNU_SOURCE
+#include <sys/utsname.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -83,7 +84,9 @@ int main(int argc, char **argv) {
     bool msi = g_str_has_suffix(low, ".msi"), bat = g_str_has_suffix(low, ".bat") || g_str_has_suffix(low, ".cmd"), lnk = g_str_has_suffix(low, ".lnk");
     PeInfo pe = { PE_WIN64, bat, false };
     if (!msi && !bat && !lnk) pe = pe_check(path); else if (access(path, R_OK)) pe.kind = PE_NOREAD;
+    struct utsname un; bool own = !uname(&un) && !strcmp(un.sysname, "Krox");
     switch (pe.kind) {
+    case PE_WIN32: if (own) why = "It is a 32-bit program. The Krox kernel runs 64-bit programs so far. Start KroxOS with the other line of the start menu and it opens there."; break;
     case PE_ARM: why = "It is made for ARM computers. Look for the x64 or 64-bit version on the maker's site."; break;
     case PE_DOS: why = "It is a program for MS-DOS or very old Windows (16-bit). KroxOS runs 32-bit and 64-bit Windows programs."; break;
     case PE_LIBRARY: why = "This is a part of another program, not a program itself. Look for a different .exe in the same folder."; break;

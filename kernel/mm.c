@@ -147,11 +147,19 @@ i64 mm_protect(Mm *m, u64 a, u64 len, u32 prot) {
     return 0;
 }
 u64 mm_phys(Mm *m, u64 a) { u64 *p = pte(m, a, false); return p && *p & 1 ? ADDR(*p) | (a & (PG - 1)) : 0; }
+/* Memory is nearly gone: the program that uses the most has to end, so that the system stays. */
+static bool short_of_memory(Mm *m) {
+    if (mem_free > 2048) return false;
+    Proc *big = NULL; bool dying = false; EACH(i, &procs) { Proc *p = OF(i, Proc, all); if (p->pid < 2 || !p->mm || p->zombie || !strcmp(p->comm, "Xorg")) continue; if (p->dead_group || p->pend.pend & SIGBIT(SIGKILL)) { dying = true; if (p->mm == m) return true; continue; } if (!big || p->mm->rss > big->mm->rss) big = p; }
+    if (big && !dying) { kprintf("Memory is full: ending %s (%d), which holds %lu MB\n", big->comm, big->pid, big->mm->rss / 256); sig_send(big, SIGKILL, NULL); if (big->mm == m) return true; }
+    return mem_free < 256;
+}
 /* A page is missing or may not be written. 0: fixed; else the signal to send. */
 int mm_fault(Mm *m, u64 a, bool write, bool exec) {
     a = DOWN(a, PG); Vma *v = vma_at(m, a);
     if (!v) { int i = find(m, a); if (i < m->nv && m->v[i].flags & MAP_GROWSDOWN && a >= m->stack_lo && (i == 0 || m->v[i - 1].e <= a)) { m->v[i].a = a; v = &m->v[i]; } else return SIGSEGV; }
     if ((write && !(v->prot & PROT_W)) || (exec && !(v->prot & PROT_X)) || !(v->prot & 7)) return SIGSEGV;
+    if (unlikely(mem_free <= 2048) && short_of_memory(m)) return SIGKILL;
     u64 *p = pte(m, a, true), nx = v->prot & PROT_X ? 0 : PTE_NX; bool shared = v->flags & MAP_SHARED;
     if (*p & 1) {
         if (!(*p & PTE_U)) { *p |= PTE_U; }

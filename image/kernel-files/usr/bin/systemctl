@@ -1,0 +1,3 @@
+#!/bin/sh
+case "$1" in poweroff|reboot) exec krox-power "$1" ;; esac
+exit 1

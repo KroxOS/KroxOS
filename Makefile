@@ -5,7 +5,7 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot
 all: $(BINS)
 build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(C) -lm
@@ -25,6 +25,15 @@ build/krox-settings: src/apps/settings.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
 build/krox-shot: src/apps/shot.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)
+build/krox-power: src/power.c | build
+	$(CC) $(CFLAGS) -o $@ $<
+# our own kernel
+KSRC := $(wildcard kernel/*.c)
+KFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mcmodel=kernel -fno-pic -fno-asynchronous-unwind-tables -fno-omit-frame-pointer
+kernel: build/krox-kernel
+build/krox-kernel: $(KSRC) kernel/boot.S kernel/k.h kernel/font.h kernel/link.ld | build
+	mkdir -p build/k && cd build/k && $(CC) $(KFLAGS) -c $(addprefix ../../,$(KSRC)) ../../kernel/boot.S
+	ld -n -z noexecstack -T kernel/link.ld -o $@.elf build/k/*.o && strip -o $@ $@.elf
 build:
 	mkdir -p build
 install: all
@@ -33,4 +42,4 @@ check: all
 	python3 tests/test_wm.py && python3 tests/test_run.py && python3 tests/test_apps.py
 clean:
 	rm -rf build
-.PHONY: all install check clean
+.PHONY: kernel all install check clean

@@ -41,7 +41,7 @@ i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
 }
 i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
     size_t done = 0; if (n->seals & 8) return -EPERM;
-    while (done < len) { if (mem_free < 512) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
+    while (done < len) { if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
         done += k; if (off + done > n->size) n->size = off + done; }
     n->mt = n->ct = wall(); return (i64)done;
