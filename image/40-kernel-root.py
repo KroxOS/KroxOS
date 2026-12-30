@@ -41,16 +41,17 @@ def lib(s):
         for b in (R, X):
             if os.path.exists(os.path.join(b, d, s)): add(os.path.join(d, s)); return
     print('missing library', s)
-for l in ('bin', 'sbin', 'lib', 'lib64'): link(l, 'usr/' + l)
-for l in open(os.path.join(here, 'kernel-root.list')):
-    l = l.split('#')[0].strip()
-    if not l: continue
-    m = [p[len(b):] for b in (R, X) for p in glob.glob(b + '/' + l)]
-    if not m: print('nothing matches', l)
-    for p in m: add(p)
-for d in ('tmp', 'run', 'root', 'proc', 'sys', 'dev', 'var/log', 'var/lib', 'var/cache', 'home/krox/Desktop', 'home/krox/Downloads', 'home/krox/Documents', 'home/krox/Pictures', 'mnt'): os.makedirs(os.path.join(O, d), exist_ok=True)
-os.chmod(O + '/tmp', 0o1777)
-shutil.copytree(os.path.join(here, 'kernel-files'), O, dirs_exist_ok=True, symlinks=True)
-for dp, dn, fn in os.walk(O + '/home/krox'):
-    os.chown(dp, 1000, 1000)
-    for f in fn: os.chown(os.path.join(dp, f), 1000, 1000)
+if not os.environ.get('KR_LIB'):
+    for l in ('bin', 'sbin', 'lib', 'lib64'): link(l, 'usr/' + l)
+    for l in open(os.path.join(here, 'kernel-root.list')):
+        l = l.split('#')[0].strip()
+        if not l: continue
+        m = [p[len(b):] for b in (R, X) for p in glob.glob(b + '/' + l)]
+        if not m: print('nothing matches', l)
+        for p in m: add(p)
+    for d in ('tmp', 'run', 'root', 'proc', 'sys', 'dev', 'var/log', 'var/lib', 'var/cache', 'home/krox/Desktop', 'home/krox/Downloads', 'home/krox/Documents', 'home/krox/Pictures', 'mnt'): os.makedirs(os.path.join(O, d), exist_ok=True)
+    os.chmod(O + '/tmp', 0o1777)
+    shutil.copytree(os.path.join(here, 'kernel-files'), O, dirs_exist_ok=True, symlinks=True)
+    for dp, dn, fn in os.walk(O + '/home/krox'):
+        os.chown(dp, 1000, 1000)
+        for f in fn: os.chown(os.path.join(dp, f), 1000, 1000)
