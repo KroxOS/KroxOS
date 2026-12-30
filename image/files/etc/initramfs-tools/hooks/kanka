@@ -1,7 +1,0 @@
-#!/bin/sh
-# The read-only rule must hold before anything looks for the live system.
-[ "$1" = prereqs ] && exit 0
-. /usr/share/initramfs-tools/hook-functions
-copy_exec /usr/sbin/blockdev /usr/sbin
-mkdir -p "$DESTDIR/usr/lib/udev/rules.d"
-cp /etc/udev/rules.d/01-kanka-internal-disks-read-only.rules "$DESTDIR/usr/lib/udev/rules.d/"

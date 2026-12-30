@@ -1,4 +1,4 @@
-/* kanka-term [--keep] [-e COMMAND | -x PROGRAM ARGS...] */
+/* krox-term [--keep] [-e COMMAND | -x PROGRAM ARGS...] */
 #include <string.h>
 #include <vte/vte.h>
 #include "theme.h"
@@ -20,7 +20,7 @@ static gboolean on_key(GtkWidget *t, GdkEventKey *e, gpointer w) {
     if (e->state & GDK_SHIFT_MASK) switch (gdk_keyval_to_lower(e->keyval)) {
         case GDK_KEY_c: vte_terminal_copy_clipboard_format(VTE_TERMINAL(t), VTE_FORMAT_TEXT); return TRUE;
         case GDK_KEY_v: vte_terminal_paste_clipboard(VTE_TERMINAL(t)); return TRUE;
-        case GDK_KEY_n: case GDK_KEY_t: g_spawn_command_line_async("kanka-term", NULL); return TRUE;
+        case GDK_KEY_n: case GDK_KEY_t: g_spawn_command_line_async("krox-term", NULL); return TRUE;
         default: break; }
     if (e->keyval == GDK_KEY_plus || e->keyval == GDK_KEY_equal || e->keyval == GDK_KEY_KP_Add) { zoom(VTE_TERMINAL(t), 1.1); return TRUE; }
     if (e->keyval == GDK_KEY_minus || e->keyval == GDK_KEY_KP_Subtract) { zoom(VTE_TERMINAL(t), 1 / 1.1); return TRUE; }
@@ -33,9 +33,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "-e") && i + 1 < argc) { line[2] = argv[++i]; cmd = line; }
         else if (!strcmp(argv[i], "-x") && i + 1 < argc) { cmd = argv + i + 1; break; }
     }
-    int one = 1; gtk_init(&one, &argv); kanka_theme();
+    int one = 1; gtk_init(&one, &argv); krox_theme();
     GtkWidget *w = gtk_window_new(GTK_WINDOW_TOPLEVEL), *t = vte_terminal_new(), *s = gtk_scrolled_window_new(NULL, NULL); VteTerminal *v = VTE_TERMINAL(t);
-    gtk_window_set_title(GTK_WINDOW(w), "Terminal"); gtk_window_set_default_size(GTK_WINDOW(w), 860, 520); gtk_window_set_icon_name(GTK_WINDOW(w), "utilities-terminal");
+    gtk_window_set_title(GTK_WINDOW(w), "Terminal"); gtk_window_set_default_size(GTK_WINDOW(w), 860, 520); gtk_window_set_icon_name(GTK_WINDOW(w), "krox-term");
     static const char *pal[16] = { "#231c1e", "#f0283f", "#8fbf6b", "#e6b450", "#6d9fe0", "#c586c0", "#5fc4c0", "#d9d0ce", "#776c6d", "#ff6b7d", "#a9d68a", "#f2cb77", "#93bcf0", "#dba6d7", "#8bdcd8", "#f2ecea" };
     GdkRGBA c[16], fg, bg, cur; for (int i = 0; i < 16; i++) gdk_rgba_parse(&c[i], pal[i]);
     gdk_rgba_parse(&fg, "#f2ecea"); gdk_rgba_parse(&bg, "#0c0a0b"); gdk_rgba_parse(&cur, "#f0283f");

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Once the desktop is quiet, reads what .exe files and the browser need into spare RAM, so their first start is quick.
+# This is cache: Linux gives it back the moment a program wants the room.
+sleep 4
+have=$(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)
+[ "$have" -gt 1200 ] || exit 0
+nice -n 19 ionice -c 3 sh -c 'while read -r f; do cat "$f"; done < /usr/share/krox/preload.list' > /dev/null 2>&1
+[ "$have" -gt 2600 ] && nice -n 19 ionice -c 3 cat /opt/brave.com/brave/brave /opt/brave.com/brave/*.pak /opt/brave.com/brave/icudtl.dat > /dev/null 2>&1

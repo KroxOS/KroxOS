@@ -1,24 +1,29 @@
 CC ?= gcc
 CFLAGS ?= -O2 -g -fstack-protector-strong
 CFLAGS += -std=c11 -Wall -Wextra -Wno-misleading-indentation
-X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo)
+X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gdk-pixbuf-2.0)
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
-BINS := build/kanka-wm build/kanka-bar build/kanka-run build/kanka-files build/kanka-term build/kanka-settings build/kanka-shot
+C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
+BINS := build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot
 all: $(BINS)
-build/kanka-wm: src/wm/wm.c src/common/ui.h | build
+build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
+	$(CC) $(CFLAGS) -o $@ $< $(C) -lm
+build/krox-tasks: src/apps/tasks.c src/apps/theme.h | build
+	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
+build/krox-wm: src/wm/wm.c src/common/ui.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X)
-build/kanka-bar: src/bar/bar.c src/common/ui.h | build
+build/krox-bar: src/bar/bar.c src/common/ui.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
-build/kanka-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
+build/krox-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ src/run/run.c src/run/pe.c $(G)
-build/kanka-files: src/apps/files.c src/apps/theme.h | build
+build/krox-files: src/apps/files.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
-build/kanka-term: src/apps/term.c src/apps/theme.h | build
+build/krox-term: src/apps/term.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(V)
-build/kanka-settings: src/apps/settings.c src/apps/theme.h | build
+build/krox-settings: src/apps/settings.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
-build/kanka-shot: src/apps/shot.c | build
+build/krox-shot: src/apps/shot.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)
 build:
 	mkdir -p build

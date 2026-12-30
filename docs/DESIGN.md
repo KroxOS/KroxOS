@@ -1,4 +1,4 @@
-# KankaOS 0.1 design (approved 2026-12-30)
+# KroxOS 0.1 design (approved 2026-12-30)
 
 **Why:** an OS that is BOLSNAK's own, runs normal .exe files, and does not waste RAM.
 
@@ -18,8 +18,8 @@
 **How**
 - Base: Ubuntu 24.04 packages, minimal, live squashfs + RAM overlay (live-boot).
 - X11 rather than Wayland: Wine is most solid there, and it costs less RAM.
-- `kanka-wm` window manager and `kanka-bar` bar + launcher + wallpaper: C, Xlib, cairo.
+- `krox-wm` window manager and `krox-bar` bar + launcher + wallpaper: C, Xlib, cairo.
   Separate processes that talk only through EWMH, each restarted if it dies.
-- `kanka-files`, `kanka-term`, `kanka-settings`: C, GTK3; use memory only while open.
-- `kanka-run`: reads the .exe header, refuses clearly or starts Wine. DXVK/VKD3D when the
+- `krox-files`, `krox-term`, `krox-settings`: C, GTK3; use memory only while open.
+- `krox-run`: reads the .exe header, refuses clearly or starts Wine. DXVK/VKD3D when the
   graphics card has Vulkan, else Wine's own DirectX.

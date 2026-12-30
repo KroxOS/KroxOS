@@ -1,39 +1,50 @@
 /* The look of the GTK apps, the same colours as src/common/ui.h. */
-#ifndef KANKA_THEME_H
-#define KANKA_THEME_H
+#ifndef KROX_THEME_H
+#define KROX_THEME_H
 #include <gtk/gtk.h>
-static const char kanka_css[] =
+#include "../common/theme_data.h"
+static const char krox_css[] =
 "* { font-family: 'Barlow Semi Condensed'; font-size: 15px; outline-style: none; -gtk-icon-style: symbolic; }"
-"window, dialog, .background { background: #0c0a0b; color: #f2ecea; }"
-"label { color: #f2ecea; } .muted, .muted label { color: #a89b9b; } .big { font-size: 26px; font-weight: 700; } .huge { font-size: 44px; font-weight: 700; }"
-"label:disabled { color: #776c6d; }"
-"button { background: #231c1e; color: #f2ecea; border: 1px solid #3a2e31; border-radius: 0; box-shadow: none; text-shadow: none; padding: 6px 14px; font-weight: 600; min-height: 22px; }"
-"button:hover { background: #3a2e31; } button:active, button:checked, button.go { background: #d5122a; border-color: #d5122a; } button.go:hover { background: #f0283f; }"
-"button:disabled { color: #776c6d; background: #161213; } button:focus { border-color: #f0283f; }"
-"button.flat { background: none; border-color: transparent; padding: 6px 9px; } button.flat:hover { background: #3a2e31; }"
-"entry { background: #161213; color: #f2ecea; border: 1px solid #3a2e31; border-radius: 0; box-shadow: none; caret-color: #f0283f; padding: 5px 10px; min-height: 22px; } entry:focus { border-color: #d5122a; }"
-"entry selection, label selection { background: #d5122a; color: #f2ecea; }"
-"list, treeview.view, scrolledwindow, viewport { background: #0c0a0b; color: #f2ecea; border: none; }"
-"treeview.view:hover { background: #161213; } treeview.view:selected, list row:selected { background: #d5122a; color: #f2ecea; }"
-"treeview.view header button { background: #0c0a0b; border: none; border-bottom: 1px solid #3a2e31; color: #a89b9b; padding: 4px 8px; }"
-".side, .side list { background: #161213; } .side row { padding: 8px 14px; } .side row:hover { background: #231c1e; } .side row:selected { background: #d5122a; }"
-".side row.head { padding: 16px 14px 4px 14px; } .bar { background: #161213; padding: 8px; border-bottom: 1px solid #3a2e31; } .foot { background: #161213; padding: 6px 14px; }"
-"menu { background: #161213; border: 1px solid #3a2e31; padding: 4px 0; } menuitem { padding: 7px 16px; color: #f2ecea; } menuitem:hover { background: #d5122a; } menuitem:disabled { color: #776c6d; }"
-"scrollbar { background: transparent; border: none; } scrollbar slider { background: #3a2e31; border-radius: 0; min-width: 6px; min-height: 30px; } scrollbar slider:hover { background: #d5122a; }"
-"scale trough { background: #3a2e31; border: none; border-radius: 0; min-height: 6px; } scale highlight { background: #d5122a; border: none; border-radius: 0; } scale slider { background: #f2ecea; border: none; border-radius: 0; min-width: 12px; min-height: 20px; box-shadow: none; }"
-"combobox button { padding: 4px 12px; } separator { background: #3a2e31; } infobar, infobar > revealer > box { background: #231c1e; border: none; } tooltip { background: #231c1e; border-radius: 0; }";
+"window, dialog, .background { background: @base; color: @fg; }"
+"label { color: @fg; } progressbar trough { background: @line; border: none; border-radius: 0; min-height: 8px; } progressbar progress { background: @accent; border: none; border-radius: 0; min-height: 8px; } switch { background: @line; border: none; border-radius: 0; } switch:checked { background: @accent; } switch slider { background: @fg; border: none; border-radius: 0; box-shadow: none; } .swatch { padding: 0; } .swatch:checked { border-color: @fg; } .muted, .muted label { color: @muted; } .big { font-size: 26px; font-weight: 700; } .huge { font-size: 44px; font-weight: 700; }"
+"label:disabled { color: @muted; }"
+"button { background: @raised; color: @fg; border: 1px solid @line; border-radius: 0; box-shadow: none; text-shadow: none; padding: 6px 14px; font-weight: 600; min-height: 22px; }"
+"button:hover { background: @line; } button:active, button:checked, button.go { background: @accent; border-color: @accent; color: @on; } button.go:hover { background: @accenthi; }"
+"button:disabled { color: @muted; background: @panel; } button:focus { border-color: @accenthi; }"
+"button.flat { background: none; border-color: transparent; padding: 6px 9px; } button.flat:hover { background: @line; }"
+"entry { background: @panel; color: @fg; border: 1px solid @line; border-radius: 0; box-shadow: none; caret-color: @accenthi; padding: 5px 10px; min-height: 22px; } entry:focus { border-color: @accent; }"
+"entry selection, label selection { background: @accent; color: @on; }"
+"list, treeview.view, scrolledwindow, viewport { background: @base; color: @fg; border: none; }"
+"treeview.view:hover { background: @panel; } treeview.view:selected, list row:selected { background: @accent; color: @on; }"
+"treeview.view header button { background: @base; border: none; border-bottom: 1px solid @line; color: @muted; padding: 4px 8px; }"
+".side, .side list { background: @panel; } .side row { padding: 8px 14px; } .side row:hover { background: @raised; } .side row:selected, .side row:selected label, .side row:selected image { background: @accent; color: @on; } button:checked label, button.go label, button:active label { color: @on; }"
+".side row.head { padding: 16px 14px 4px 14px; } .bar { background: @panel; padding: 8px; border-bottom: 1px solid @line; } .foot { background: @panel; padding: 6px 14px; }"
+"menu { background: @panel; border: 1px solid @line; padding: 4px 0; } menuitem { padding: 7px 16px; color: @fg; } menuitem:hover, menuitem:hover label { background: @accent; color: @on; } menuitem:disabled { color: @muted; }"
+"scrollbar { background: transparent; border: none; } scrollbar slider { background: @line; border-radius: 0; min-width: 6px; min-height: 30px; } scrollbar slider:hover { background: @accent; }"
+"scale trough { background: @line; border: none; border-radius: 0; min-height: 6px; } scale highlight { background: @accent; border: none; border-radius: 0; } scale slider { background: @fg; border: none; border-radius: 0; min-width: 12px; min-height: 20px; box-shadow: none; }"
+"combobox button { padding: 4px 12px; } separator { background: @line; } infobar, infobar > revealer > box { background: @raised; border: none; } tooltip { background: @raised; border-radius: 0; }";
 
-static inline void kanka_theme(void) {
-    GtkCssProvider *p = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(p, kanka_css, -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(p), GTK_STYLE_PROVIDER_PRIORITY_USER);
-    g_object_unref(p);
-    g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, "gtk-enable-animations", FALSE, NULL);
+
+static GtkCssProvider *krox_prov;
+static inline void krox_theme_load(void) {
+    const Theme *t = krox_look().t;
+    char *d = g_strdup_printf("@define-color base #%06x;@define-color panel #%06x;@define-color raised #%06x;@define-color line #%06x;@define-color fg #%06x;@define-color muted #%06x;@define-color accent #%06x;@define-color accenthi #%06x;@define-color on #%06x;%s",
+        t->base, t->panel, t->raised, t->line, t->text, t->muted, t->accent, t->accenthi, t->on, krox_css);
+    gtk_css_provider_load_from_data(krox_prov, d, -1, NULL); g_free(d);
 }
-static inline GtkWidget *kanka_cls(GtkWidget *w, const char *c) { gtk_style_context_add_class(gtk_widget_get_style_context(w), c); return w; }
+static void krox_theme_changed(GFileMonitor *m, GFile *a, GFile *b, GFileMonitorEvent e, gpointer u) { (void)m; (void)a; (void)b; (void)u; if (e == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || e == G_FILE_MONITOR_EVENT_CREATED || e == G_FILE_MONITOR_EVENT_RENAMED) krox_theme_load(); }
+static inline void krox_theme(void) {
+    krox_prov = gtk_css_provider_new(); krox_theme_load();
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(krox_prov), GTK_STYLE_PROVIDER_PRIORITY_USER);
+    g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, "gtk-enable-animations", TRUE, NULL);
+    char p[600]; krox_look_path(p, sizeof p); GFile *f = g_file_new_for_path(p); GFileMonitor *m = g_file_monitor_file(f, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (m) g_signal_connect(m, "changed", G_CALLBACK(krox_theme_changed), NULL); /* lives as long as the program */
+    g_object_unref(f);
+}
+static inline GtkWidget *krox_cls(GtkWidget *w, const char *c) { gtk_style_context_add_class(gtk_widget_get_style_context(w), c); return w; }
 /* A plain message: what happened, and what to do. Returns the button pressed. */
-static inline int kanka_say(GtkWindow *parent, const char *head, const char *text, const char *yes, const char *no) {
-    GtkWidget *dl = gtk_dialog_new(), *box = gtk_dialog_get_content_area(GTK_DIALOG(dl)), *a = kanka_cls(gtk_label_new(head), "big"), *b = gtk_label_new(text);
+static inline int krox_say(GtkWindow *parent, const char *head, const char *text, const char *yes, const char *no) {
+    GtkWidget *dl = gtk_dialog_new(), *box = gtk_dialog_get_content_area(GTK_DIALOG(dl)), *a = krox_cls(gtk_label_new(head), "big"), *b = gtk_label_new(text);
     gtk_window_set_title(GTK_WINDOW(dl), head); gtk_window_set_resizable(GTK_WINDOW(dl), FALSE);
     if (parent) { gtk_window_set_transient_for(GTK_WINDOW(dl), parent); gtk_window_set_modal(GTK_WINDOW(dl), TRUE); }
     gtk_widget_set_halign(a, GTK_ALIGN_START); gtk_widget_set_halign(b, GTK_ALIGN_START);
@@ -43,7 +54,7 @@ static inline int kanka_say(GtkWindow *parent, const char *head, const char *tex
     gtk_container_set_border_width(GTK_CONTAINER(box), 20); gtk_box_set_spacing(GTK_BOX(box), 12);
     gtk_box_pack_start(GTK_BOX(box), a, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(box), b, FALSE, FALSE, 0);
     if (no) gtk_dialog_add_button(GTK_DIALOG(dl), no, GTK_RESPONSE_CANCEL);
-    kanka_cls(gtk_dialog_add_button(GTK_DIALOG(dl), yes, GTK_RESPONSE_OK), "go");
+    krox_cls(gtk_dialog_add_button(GTK_DIALOG(dl), yes, GTK_RESPONSE_OK), "go");
     gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
     gtk_widget_show_all(dl); int r = gtk_dialog_run(GTK_DIALOG(dl)); gtk_widget_destroy(dl); return r;
 }

@@ -1,4 +1,4 @@
-/* kanka-shot: saves the whole screen into Pictures. */
+/* krox-shot: saves the whole screen into Pictures. */
 #include <gtk/gtk.h>
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv); GdkWindow *r = gdk_get_default_root_window(); int w = gdk_window_get_width(r), h = gdk_window_get_height(r);

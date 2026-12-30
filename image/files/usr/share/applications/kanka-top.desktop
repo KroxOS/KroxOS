@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Task manager
-Comment=What is using the RAM
-Exec=kanka-term -x htop
-Icon=utilities-system-monitor

@@ -1,6 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Settings
-Comment=Screen, sound, Wi-Fi, keyboard
-Exec=kanka-settings
-Icon=preferences-system

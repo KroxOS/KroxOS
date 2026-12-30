@@ -1,0 +1,25 @@
+# Finds the KroxOS stick or disc by its name, stacks its two packed parts and a layer of RAM on top.
+# No other disk is opened.
+mount_top() { :; }
+mount_premount() { :; }
+mount_bottom() { :; }
+krox_pack() { # FILE FOLDER : reads on all processors where the kernel can
+	mkdir -p "$2"; l=$(losetup -f); losetup -r "$l" "$1" || return 1
+	mount -t squashfs -o ro,noatime,threads=multi "$l" "$2" 2>/dev/null || mount -t squashfs -o ro,noatime "$l" "$2"
+}
+mountroot() {
+	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
+	dev=/dev/disk/by-label/KROXOS; n=0; mkdir -p /run/krox/cd /run/krox/ram
+	until [ -b "$dev" ] && mount -t iso9660 -o ro,noatime "$dev" /run/krox/cd 2>/dev/null; do
+		n=$((n + 1)); [ $n -gt 600 ] && panic "The KroxOS stick or disc was not found. Try another USB port."
+		sleep 0.1
+	done
+	src=/run/krox/cd/live
+	if grep -qw toram /proc/cmdline; then
+		echo "Copying KroxOS to RAM..."; mkdir -p /run/krox/copy; mount -t tmpfs -o size=3G krox-copy /run/krox/copy
+		if cp "$src"/*.squashfs /run/krox/copy/; then src=/run/krox/copy; umount /run/krox/cd; else umount /run/krox/copy; echo "Not enough RAM, going on from the stick"; fi
+	fi
+	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work
+	krox_pack "$src/filesystem.squashfs" /run/krox/base && krox_pack "$src/krox.squashfs" /run/krox/top || panic "The files on the stick are damaged. Write it again."
+	mount -t overlay -o noatime,lowerdir=/run/krox/top:/run/krox/base,upperdir=/run/krox/ram/up,workdir=/run/krox/ram/work krox "${rootmnt?}" || panic "KroxOS could not be put together."
+}

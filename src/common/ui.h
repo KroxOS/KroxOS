@@ -1,20 +1,21 @@
 /* The look, in one place: black, red, and one diagonal. */
-#ifndef KANKA_UI_H
-#define KANKA_UI_H
+#ifndef KROX_UI_H
+#define KROX_UI_H
 #include <cairo.h>
 #include <pango/pangocairo.h>
 #include <stdbool.h>
 
+#include "theme_data.h"
+
 typedef struct { double r, g, b; } Col;
-#define HEX(h) ((Col){ (((h) >> 16) & 255) / 255.0, (((h) >> 8) & 255) / 255.0, ((h) & 255) / 255.0 })
-#define C_BASE   HEX(0x0c0a0b)
-#define C_PANEL  HEX(0x161213)
-#define C_RAISED HEX(0x231c1e)
-#define C_LINE   HEX(0x3a2e31)
-#define C_TEXT   HEX(0xf2ecea)
-#define C_MUTED  HEX(0xa89b9b)
-#define C_RED    HEX(0xd5122a)
-#define C_REDHI  HEX(0xf0283f)
+static Col C_BASE, C_PANEL, C_RAISED, C_LINE, C_TEXT, C_MUTED, C_RED, C_REDHI, C_ON; /* C_RED is the accent, whatever its colour */
+static Look ui_look;
+static inline Col ui_hex(unsigned h) { return (Col){ ((h >> 16) & 255) / 255.0, ((h >> 8) & 255) / 255.0, (h & 255) / 255.0 }; }
+static inline void ui_load(void) {
+    ui_look = krox_look(); const Theme *t = ui_look.t;
+    C_BASE = ui_hex(t->base); C_PANEL = ui_hex(t->panel); C_RAISED = ui_hex(t->raised); C_LINE = ui_hex(t->line);
+    C_TEXT = ui_hex(t->text); C_MUTED = ui_hex(t->muted); C_RED = ui_hex(t->accent); C_REDHI = ui_hex(t->accenthi); C_ON = ui_hex(t->on);
+}
 
 #define SLANT 0.36              /* horizontal run per unit of height */
 #define FONT "Barlow Semi Condensed"

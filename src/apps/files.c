@@ -1,4 +1,4 @@
-/* kanka-files [FOLDER]: the file manager. Internal disks open read-only. */
+/* krox-files [FOLDER]: the file manager. Internal disks open read-only. */
 #define _GNU_SOURCE
 #include <glib/gstdio.h>
 #include <string.h>
@@ -13,7 +13,7 @@ static GFileMonitor *mon; static guint pending; static char **clip; static gbool
 static void go(const char *path, gboolean remember);
 static void reload(void);
 
-static void say(const char *h, const char *t) { kanka_say(GTK_WINDOW(win), h, t, "OK", NULL); }
+static void say(const char *h, const char *t) { krox_say(GTK_WINDOW(win), h, t, "OK", NULL); }
 static gboolean ext(const char *n, const char *list) {
     const char *dot = strrchr(n, '.'); if (!dot || !dot[1]) return FALSE;
     char *l = g_ascii_strdown(dot + 1, -1), *k = g_strdup_printf(" %s ", l); gboolean r = strstr(list, k) != NULL; g_free(l); g_free(k); return r;
@@ -103,6 +103,7 @@ static void picture(const char *path) {
     int mw = m.width - 60, mh = m.height - 90; GdkPixbuf *p = w > mw || h > mh ? gdk_pixbuf_new_from_file_at_size(path, mw, mh, &e) : gdk_pixbuf_new_from_file(path, &e);
     if (!p) { say("This picture cannot be shown", e->message); g_error_free(e); return; }
     GtkWidget *v = gtk_window_new(GTK_WINDOW_TOPLEVEL); char *t = g_filename_display_basename(path); gtk_window_set_title(GTK_WINDOW(v), t); g_free(t);
+    if (!gtk_widget_get_visible(win)) g_signal_connect(v, "destroy", G_CALLBACK(gtk_main_quit), NULL);
     gtk_container_add(GTK_CONTAINER(v), gtk_image_new_from_pixbuf(p)); g_object_unref(p); gtk_widget_show_all(v);
 }
 static void unzipped(gboolean ok, const char *err, gpointer u) {
@@ -123,13 +124,13 @@ static void unzip(const char *path) {
 static void open_path(const char *p) {
     if (g_file_test(p, G_FILE_TEST_IS_DIR)) { go(p, TRUE); return; }
     if (access(p, R_OK)) { say("This file cannot be read", "It belongs to the system, or it was removed."); return; }
-    if (ext(p, EXE)) { const char *a[] = { "kanka-run", p, NULL }; start(a); return; }
+    if (ext(p, EXE)) { const char *a[] = { "krox-run", p, NULL }; start(a); return; }
     if (ext(p, ZIP)) { unzip(p); return; }
     if (ext(p, PIC)) { picture(p); return; }
     char *ct = g_content_type_guess(p, NULL, 0, NULL); gboolean text = ext(p, TXT) || g_content_type_is_a(ct, "text/plain");
     GFile *f = g_file_new_for_path(p); GAppInfo *ai = g_file_query_default_handler(f, NULL, NULL); GList l = { f, NULL, NULL };
     if (ai && !text) g_app_info_launch(ai, &l, NULL, NULL);
-    else if (text) { char *q = g_shell_quote(p), *c = g_strdup_printf("exec nano -- %s", q); const char *a[] = { "kanka-term", "-e", c, NULL }; start(a); g_free(q); g_free(c); }
+    else if (text) { char *q = g_shell_quote(p), *c = g_strdup_printf("exec nano -- %s", q); const char *a[] = { "krox-term", "-e", c, NULL }; start(a); g_free(q); g_free(c); }
     else say("Nothing installed opens this kind of file", "If you have a Windows program for it, open the program and choose the file from there.");
     if (ai) g_object_unref(ai);
     g_object_unref(f); g_free(ct);
@@ -142,7 +143,7 @@ static void on_activate(GtkTreeView *t, GtkTreePath *tp, GtkTreeViewColumn *c, g
 /* ---- changing files ---- */
 static char *ask_name(const char *head, const char *old, const char *yes) {
     GtkWidget *dl = gtk_dialog_new_with_buttons(head, GTK_WINDOW(win), GTK_DIALOG_MODAL, "Cancel", GTK_RESPONSE_CANCEL, NULL), *e = gtk_entry_new(), *box = gtk_dialog_get_content_area(GTK_DIALOG(dl));
-    kanka_cls(gtk_dialog_add_button(GTK_DIALOG(dl), yes, GTK_RESPONSE_OK), "go"); gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
+    krox_cls(gtk_dialog_add_button(GTK_DIALOG(dl), yes, GTK_RESPONSE_OK), "go"); gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
     gtk_container_set_border_width(GTK_CONTAINER(box), 18); gtk_box_set_spacing(GTK_BOX(box), 14); gtk_entry_set_text(GTK_ENTRY(e), old); gtk_entry_set_width_chars(GTK_ENTRY(e), 36); gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
     gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0); gtk_widget_show_all(dl); gtk_widget_grab_focus(e);
     const char *dot = strrchr(old, '.'); gtk_editable_select_region(GTK_EDITABLE(e), 0, dot && dot != old ? (int)g_utf8_pointer_to_offset(old, dot) : -1);
@@ -177,7 +178,7 @@ static void do_trash(void) {
 }
 static void emptied(gboolean ok, const char *err, gpointer u) { (void)u; if (!ok) say("The Trash is not empty yet", err); reload(); }
 static void do_empty(void) {
-    if (kanka_say(GTK_WINDOW(win), "Empty the Trash?", "Everything in it is deleted for good.", "Empty Trash", "Keep") != GTK_RESPONSE_OK) return;
+    if (krox_say(GTK_WINDOW(win), "Empty the Trash?", "Everything in it is deleted for good.", "Empty Trash", "Keep") != GTK_RESPONSE_OK) return;
     char *t = g_build_filename(g_get_user_data_dir(), "Trash", NULL); const char *a[] = { "find", t, "-mindepth", "2", "-delete", NULL }; run(emptied, NULL, a); g_free(t);
 }
 static void do_copy(gboolean cut) { char **s = selected(); if (s[0]) { g_strfreev(clip); clip = s; clip_cut = cut; } else g_strfreev(s); }
@@ -204,7 +205,7 @@ static void add_side(const char *icon, const char *name, const char *path, const
     GtkWidget *r = gtk_list_box_row_new(), *b = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10), *l = gtk_label_new(name);
     if (icon) gtk_box_pack_start(GTK_BOX(b), gtk_image_new_from_icon_name(icon, GTK_ICON_SIZE_MENU), FALSE, FALSE, 0);
     gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_END); gtk_label_set_xalign(GTK_LABEL(l), 0); gtk_box_pack_start(GTK_BOX(b), l, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(r), b);
-    if (!icon) { kanka_cls(r, "head"); kanka_cls(r, "muted"); gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(r), FALSE); gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(r), FALSE); }
+    if (!icon) { krox_cls(r, "head"); krox_cls(r, "muted"); gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(r), FALSE); gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(r), FALSE); }
     else { Place *p = g_new0(Place, 1); p->path = g_strdup(path); p->dev = g_strdup(dev); p->ro = ro; g_object_set_data_full(G_OBJECT(r), "place", p, place_free);
            if (dev) gtk_widget_set_tooltip_text(r, ro ? "Opens read-only, so nothing on it can be changed" : "USB disk"); }
     gtk_container_add(GTK_CONTAINER(side), r); gtk_widget_show_all(r);
@@ -218,14 +219,14 @@ static char *val(const char *line, const char *key) { /* KEY="value" from lsblk 
     g_free(k); return r ? r : g_strdup("");
 }
 static void got_disks(gboolean ok, const char *out, gpointer u) {
-    (void)u; GList *k = gtk_container_get_children(GTK_CONTAINER(side)); int i = 0; for (GList *l = k; l; l = l->next) if (++i > 7) gtk_widget_destroy(l->data); g_list_free(k);
+    (void)u; GList *k = gtk_container_get_children(GTK_CONTAINER(side)); int i = 0; for (GList *l = k; l; l = l->next) if (++i > 8) gtk_widget_destroy(l->data); g_list_free(k);
     if (!ok) return;
     char **ln = g_strsplit(out, "\n", -1); gboolean head = FALSE;
     for (int j = 0; ln[j]; j++) {
         char *dev = val(ln[j], "PATH"), *fs = val(ln[j], "FSTYPE"), *lab = val(ln[j], "LABEL"), *size = val(ln[j], "SIZE"), *mp = val(ln[j], "MOUNTPOINT"), *tran = val(ln[j], "TRAN"), *pk = val(ln[j], "PKNAME");
         for (int m = 0; !*tran && *pk && ln[m]; m++) { char *kn = val(ln[m], "KNAME"); if (!strcmp(kn, pk)) { g_free(tran); tran = val(ln[m], "TRAN"); } g_free(kn); }
         gboolean usb = !strcmp(tran, "usb");
-        if (*fs && !strstr(" squashfs swap iso9660 LVM2_member crypto_LUKS linux_raid_member BitLocker ", fs) && !g_str_has_prefix(mp, "/run/live") && strcmp(lab, "KANKAOS")) {
+        if (*fs && !strstr(" squashfs swap iso9660 LVM2_member crypto_LUKS linux_raid_member BitLocker ", fs) && !g_str_has_prefix(mp, "/run/live") && strcmp(lab, "KROXOS")) {
             if (!head) { add_side(NULL, "Disks", NULL, NULL, FALSE); head = TRUE; }
             char *n = *lab ? g_strdup_printf("%s (%s)", lab, size) : g_strdup_printf("%s disk", size); add_side(usb ? "media-removable-symbolic" : "drive-harddisk-symbolic", n, *mp ? mp : NULL, dev, !usb); g_free(n);
         }
@@ -237,7 +238,7 @@ static gboolean disks(gpointer u) { (void)u; const char *a[] = { "lsblk", "-P", 
 static void mounted(gboolean ok, const char *out, gpointer u) {
     (void)u; const char *at = ok ? strstr(out, " at ") : NULL;
     if (at) { char *p = g_strchomp(g_strdup(at + 4)); size_t l = strlen(p); if (l && p[l - 1] == '.' && !g_file_test(p, G_FILE_TEST_IS_DIR)) p[l - 1] = 0; go(p, TRUE); g_free(p); disks(NULL); }
-    else say("This disk cannot be opened", "It may be encrypted, not shut down properly (start its own system once and shut it down), or in a format KankaOS cannot read. Nothing on it was changed.");
+    else say("This disk cannot be opened", "It may be encrypted, not shut down properly (start its own system once and shut it down), or in a format KroxOS cannot read. Nothing on it was changed.");
 }
 static void on_side(GtkListBox *b, GtkListBoxRow *r, gpointer u) {
     (void)b; (void)u; Place *p = g_object_get_data(G_OBJECT(r), "place"); if (!p) return;
@@ -255,9 +256,12 @@ static gboolean side_press(GtkWidget *w, GdkEventButton *e, gpointer u) {
 
 /* ---- keys and menu ---- */
 static void do_open(void) { char **s = selected(); if (s[0] && !s[1]) open_path(s[0]); else for (int i = 0; s[i]; i++) if (!g_file_test(s[i], G_FILE_TEST_IS_DIR)) open_path(s[i]); g_strfreev(s); }
-static void do_term(void) { const char *a[] = { "kanka-term", NULL }; start(a); }
+static void do_term(void) { const char *a[] = { "krox-term", NULL }; start(a); }
 static void do_all(void) { gtk_tree_selection_select_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree))); }
 static void do_hidden(void) { hidden = !hidden; load(); }
+static void do_wall(void) {
+    char **s = selected(); if (s[0]) { if (!gdk_pixbuf_get_file_info(s[0], NULL, NULL)) say("This is not a picture", "Pick a .jpg or .png file."); else { const char *a[] = { "krox-settings", "--wall", s[0], NULL }; start(a); } } g_strfreev(s);
+}
 static void m_cut(void) { do_copy(TRUE); } static void m_copy(void) { do_copy(FALSE); }
 static void item(GtkWidget *m, const char *t, void (*f)(void), gboolean on) { GtkWidget *i = gtk_menu_item_new_with_label(t); gtk_widget_set_sensitive(i, on); g_signal_connect_swapped(i, "activate", G_CALLBACK(f), NULL); gtk_menu_shell_append(GTK_MENU_SHELL(m), i); }
 static void line(GtkWidget *m) { gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new()); }
@@ -270,7 +274,7 @@ static gboolean on_press(GtkWidget *w, GdkEventButton *e, gpointer u) {
     if (e->button != 3) { if (p) gtk_tree_path_free(p); return FALSE; }
     if (p && !gtk_tree_selection_path_is_selected(s, p)) { gtk_tree_selection_unselect_all(s); gtk_tree_selection_select_path(s, p); }
     int n = gtk_tree_selection_count_selected_rows(s); GtkWidget *m = gtk_menu_new(); char *td = trash_dir();
-    if (n) { item(m, "Open", do_open, TRUE); line(m); item(m, "Cut", m_cut, TRUE); item(m, "Copy", m_copy, TRUE); item(m, "Rename", do_rename, n == 1); item(m, "Move to Trash", do_trash, TRUE); }
+    if (n) { item(m, "Open", do_open, TRUE); if (n == 1) item(m, "Set as wallpaper", do_wall, TRUE); line(m); item(m, "Cut", m_cut, TRUE); item(m, "Copy", m_copy, TRUE); item(m, "Rename", do_rename, n == 1); item(m, "Move to Trash", do_trash, TRUE); }
     else { item(m, "Paste", do_paste, clip != NULL); item(m, "New folder", do_new, TRUE); item(m, "Open terminal here", do_term, TRUE); item(m, hidden ? "Hide hidden files" : "Show hidden files", do_hidden, TRUE); }
     if (g_str_has_prefix(cwd, td)) { line(m); item(m, "Empty Trash", do_empty, TRUE); }
     g_free(td); gtk_menu_attach_to_widget(GTK_MENU(m), w, NULL); gtk_widget_show_all(m); gtk_menu_popup_at_pointer(GTK_MENU(m), (GdkEvent *)e); if (p) gtk_tree_path_free(p); return TRUE;
@@ -298,12 +302,12 @@ static GtkTreeViewColumn *col(const char *t, int c, int sort, int w) {
     gtk_tree_view_column_pack_start(v, r, TRUE); gtk_tree_view_column_add_attribute(v, r, "text", c); gtk_tree_view_column_set_sort_column_id(v, sort); gtk_tree_view_column_set_min_width(v, w); gtk_tree_view_append_column(GTK_TREE_VIEW(tree), v); return v;
 }
 static GtkWidget *tool(GtkWidget *bar, const char *icon, const char *tip, void (*f)(void)) {
-    GtkWidget *b = kanka_cls(gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_MENU), "flat"); gtk_widget_set_tooltip_text(b, tip); gtk_widget_set_focus_on_click(b, FALSE); g_signal_connect_swapped(b, "clicked", G_CALLBACK(f), NULL); gtk_box_pack_start(GTK_BOX(bar), b, FALSE, FALSE, 0); return b;
+    GtkWidget *b = krox_cls(gtk_button_new_from_icon_name(icon, GTK_ICON_SIZE_MENU), "flat"); gtk_widget_set_tooltip_text(b, tip); gtk_widget_set_focus_on_click(b, FALSE); g_signal_connect_swapped(b, "clicked", G_CALLBACK(f), NULL); gtk_box_pack_start(GTK_BOX(bar), b, FALSE, FALSE, 0); return b;
 }
 int main(int argc, char **argv) {
-    gtk_init(&argc, &argv); kanka_theme();
-    win = gtk_window_new(GTK_WINDOW_TOPLEVEL); gtk_window_set_default_size(GTK_WINDOW(win), 960, 600); gtk_window_set_icon_name(GTK_WINDOW(win), "system-file-manager");
-    GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *bar = kanka_cls(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4), "bar"), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *s1 = kanka_cls(gtk_scrolled_window_new(NULL, NULL), "side"), *s2 = gtk_scrolled_window_new(NULL, NULL);
+    gtk_init(&argc, &argv); krox_theme();
+    win = gtk_window_new(GTK_WINDOW_TOPLEVEL); gtk_window_set_default_size(GTK_WINDOW(win), 960, 600); gtk_window_set_icon_name(GTK_WINDOW(win), "krox-files");
+    GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *bar = krox_cls(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4), "bar"), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *s1 = krox_cls(gtk_scrolled_window_new(NULL, NULL), "side"), *s2 = gtk_scrolled_window_new(NULL, NULL);
     b_back = tool(bar, "go-previous-symbolic", "Back", do_back); b_fwd = tool(bar, "go-next-symbolic", "Forward", do_fwd); b_up = tool(bar, "go-up-symbolic", "Up", do_up);
     entry = gtk_entry_new(); gtk_box_pack_start(GTK_BOX(bar), entry, TRUE, TRUE, 6); tool(bar, "folder-new-symbolic", "New folder", do_new);
     side = gtk_list_box_new(); gtk_container_add(GTK_CONTAINER(s1), side); gtk_widget_set_size_request(s1, 200, -1); gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s1), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -312,14 +316,20 @@ int main(int argc, char **argv) {
     gtk_tree_sortable_set_sort_column_id(GTK_TREE_SORTABLE(store), C_NAME, GTK_SORT_ASCENDING);
     tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(store)); col("Name", C_NAME, C_NAME, 200); col("Size", C_SIZE, C_BYTES, 90); col("Changed", C_DATE, C_TIME, 140);
     gtk_tree_view_set_search_column(GTK_TREE_VIEW(tree), C_NAME); gtk_tree_selection_set_mode(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), GTK_SELECTION_MULTIPLE); gtk_container_add(GTK_CONTAINER(s2), tree);
-    foot = gtk_label_new(""); gtk_label_set_xalign(GTK_LABEL(foot), 0); GtkWidget *fb = kanka_cls(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), "foot"); kanka_cls(fb, "muted"); gtk_box_pack_start(GTK_BOX(fb), foot, TRUE, TRUE, 0);
+    foot = gtk_label_new(""); gtk_label_set_xalign(GTK_LABEL(foot), 0); GtkWidget *fb = krox_cls(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), "foot"); krox_cls(fb, "muted"); gtk_box_pack_start(GTK_BOX(fb), foot, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(v), bar, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(h), s1, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(h), s2, TRUE, TRUE, 0); gtk_box_pack_start(GTK_BOX(v), h, TRUE, TRUE, 0); gtk_box_pack_start(GTK_BOX(v), fb, FALSE, FALSE, 0); gtk_container_add(GTK_CONTAINER(win), v);
     const char *hm = g_get_home_dir(); char *p; add_side("user-home-symbolic", "Home", hm, NULL, FALSE);
-    static const char *pl[][2] = { { "Downloads", "folder-download-symbolic" }, { "Documents", "folder-documents-symbolic" }, { "Pictures", "folder-pictures-symbolic" }, { "Apps", "applications-games-symbolic" } };
-    for (int i = 0; i < 4; i++) { p = g_build_filename(hm, pl[i][0], NULL); add_side(pl[i][1], pl[i][0], p, NULL, FALSE); g_free(p); }
+    static const char *pl[][2] = { { "Desktop", "user-desktop-symbolic" }, { "Downloads", "folder-download-symbolic" }, { "Documents", "folder-documents-symbolic" }, { "Pictures", "folder-pictures-symbolic" }, { "Apps", "applications-games-symbolic" } };
+    for (int i = 0; i < 5; i++) { p = g_build_filename(hm, pl[i][0], NULL); add_side(pl[i][1], pl[i][0], p, NULL, FALSE); g_free(p); }
     p = g_build_filename(hm, ".wine", "drive_c", NULL); add_side("computer-symbolic", "Windows C:", p, NULL, FALSE); g_free(p); p = trash_dir(); add_side("user-trash-symbolic", "Trash", p, NULL, FALSE); g_free(p);
     g_signal_connect(tree, "row-activated", G_CALLBACK(on_activate), NULL); g_signal_connect(tree, "button-press-event", G_CALLBACK(on_press), NULL); g_signal_connect(win, "key-press-event", G_CALLBACK(on_key), NULL);
     g_signal_connect(entry, "activate", G_CALLBACK(on_entry), NULL); g_signal_connect(side, "row-activated", G_CALLBACK(on_side), NULL); g_signal_connect(side, "button-press-event", G_CALLBACK(side_press), NULL); g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+    /* --open FILE: what a double click on the desktop does */
+    if (argc == 3 && !strcmp(argv[1], "--open") && !g_file_test(argv[2], G_FILE_TEST_IS_DIR)) {
+        cwd = g_path_get_dirname(argv[2]); gtk_widget_realize(win); if (!ext(argv[2], ZIP)) { open_path(argv[2]); if (ext(argv[2], PIC)) gtk_main(); return 0; }
+        go(cwd, FALSE); gtk_widget_show_all(win); open_path(argv[2]); gtk_main(); return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "--open")) argv[1] = argv[2];
     gtk_widget_show_all(win); go(hm, FALSE); if (argc > 1 && g_file_test(argv[1], G_FILE_TEST_IS_DIR)) go(argv[1], FALSE);
     gtk_widget_grab_focus(tree); disks(NULL); g_timeout_add_seconds(3, disks, NULL); gtk_main(); return 0;
 }

@@ -1,4 +1,4 @@
-"""Drives a KankaOS image in QEMU: serial shell, keys, mouse, pictures."""
+"""Drives a KroxOS image in QEMU: serial shell, keys, mouse, pictures."""
 import json, os, re, socket, subprocess, time, sys
 class VM:
     def __init__(s, iso, extra=(), uefi=False, mem=2048, tag='vm', usb=False):
@@ -38,7 +38,7 @@ class VM:
         while time.time() < e:
             if s.wait('login: ', 5): break
         else: return False
-        s.log = ''; s.ss.sendall(b'kanka\n'); time.sleep(6); s.sh('stty -echo cols 300; bind "set enable-bracketed-paste off"; export DISPLAY=:0 XAUTHORITY=/home/kanka/.Xauthority'); return True
+        s.log = ''; s.ss.sendall(b'krox\n'); time.sleep(6); s.sh('stty -echo cols 300; bind "set enable-bracketed-paste off"; export DISPLAY=:0 XAUTHORITY=/home/krox/.Xauthority'); return True
     def sh(s, c, t=120):
         s.log = ''; m = f'Z{int(time.time()*1000)}Z'; s.ss.sendall(f"{c}; echo {m[:3]}''{m[3:]}\n".encode())
         s.wait(m, t); return s.log.split(m)[0].replace('\r', '').strip()

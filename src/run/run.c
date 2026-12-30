@@ -1,4 +1,4 @@
-/* kanka-run FILE [ARGS]: opens a Windows program, or says in plain words why it cannot. */
+/* krox-run FILE [ARGS]: opens a Windows program, or says in plain words why it cannot. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -12,13 +12,17 @@
 #include "pe.h"
 
 static void explain(const char *head, const char *text) {
-    if (gtk_init_check(NULL, NULL)) { kanka_theme(); kanka_say(NULL, head, text, "OK", NULL); }
+    if (gtk_init_check(NULL, NULL)) { krox_theme(); krox_say(NULL, head, text, "OK", NULL); }
     else fprintf(stderr, "%s\n%s\n", head, text);
 }
 /* DXVK needs a real graphics card with Vulkan 1.3. Asked once per session. */
 static bool good_vulkan(void) {
-    const char *force = g_getenv("KANKA_DXVK"); if (force) return force[0] == '1';
-    char *note = g_build_filename(g_get_user_runtime_dir(), "kanka-vulkan", NULL), *old = NULL; bool ok = false;
+    const char *force = g_getenv("KROX_DXVK"); if (force) return force[0] == '1';
+    GDir *q = g_dir_open("/dev/dri", 0, NULL); const char *n; bool card = false; /* no graphics card, no need to ask */
+    while (q && (n = g_dir_read_name(q))) card |= g_str_has_prefix(n, "renderD");
+    if (q) g_dir_close(q);
+    if (!card) return false;
+    char *note = g_build_filename(g_get_user_runtime_dir(), "krox-vulkan", NULL), *old = NULL; bool ok = false;
     if (g_file_get_contents(note, &old, NULL, NULL)) ok = old[0] == '1';
     else {
         char *out = NULL, *argv[] = { "timeout", "10", "vulkaninfo", "--summary", NULL };
@@ -55,7 +59,7 @@ static gboolean toast_tick(gpointer left) {
 }
 static int toast(const char *name) {
     if (!gtk_init_check(NULL, NULL)) return 0;
-    kanka_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 360;
+    krox_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 360;
     l = gtk_label_new(t); g_free(t); gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE); gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
     gtk_container_set_border_width(GTK_CONTAINER(w), 16); gtk_container_add(GTK_CONTAINER(w), l);
     GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default()); if (!m) m = gdk_display_get_monitor(gdk_display_get_default(), 0);
@@ -73,7 +77,7 @@ int main(int argc, char **argv) {
         static const char *k[] = { "win64", "win32", "arm", "dos", "library", "driver", "efi", "broken", "not", "noread" };
         PeInfo i = pe_check(argv[2]); printf("%s%s%s\n", k[i.kind], i.console ? " console" : "", i.dotnet ? " dotnet" : ""); return 0;
     }
-    if (argc < 2) { fputs("usage: kanka-run program.exe [arguments]\n", stderr); return 2; }
+    if (argc < 2) { fputs("usage: krox-run program.exe [arguments]\n", stderr); return 2; }
     char *path = g_canonicalize_filename(argv[1], NULL), *dir = g_path_get_dirname(path), *name = g_path_get_basename(path), *low = g_ascii_strdown(name, -1);
     char *shown = g_filename_display_name(name), *why = NULL;
     bool msi = g_str_has_suffix(low, ".msi"), bat = g_str_has_suffix(low, ".bat") || g_str_has_suffix(low, ".cmd"), lnk = g_str_has_suffix(low, ".lnk");
@@ -81,9 +85,9 @@ int main(int argc, char **argv) {
     if (!msi && !bat && !lnk) pe = pe_check(path); else if (access(path, R_OK)) pe.kind = PE_NOREAD;
     switch (pe.kind) {
     case PE_ARM: why = "It is made for ARM computers. Look for the x64 or 64-bit version on the maker's site."; break;
-    case PE_DOS: why = "It is a program for MS-DOS or very old Windows (16-bit). KankaOS runs 32-bit and 64-bit Windows programs."; break;
+    case PE_DOS: why = "It is a program for MS-DOS or very old Windows (16-bit). KroxOS runs 32-bit and 64-bit Windows programs."; break;
     case PE_LIBRARY: why = "This is a part of another program, not a program itself. Look for a different .exe in the same folder."; break;
-    case PE_DRIVER: why = "This is a Windows driver. KankaOS has its own drivers, so you do not need it."; break;
+    case PE_DRIVER: why = "This is a Windows driver. KroxOS has its own drivers, so you do not need it."; break;
     case PE_EFI: why = "This starts before an operating system does, so no operating system can open it."; break;
     case PE_BROKEN: why = "The file is damaged or was not downloaded completely. Download it again."; break;
     case PE_NOT: why = "It has the name of a Windows program, but there is something else inside."; break;
@@ -92,13 +96,13 @@ int main(int argc, char **argv) {
     }
     if (why) { char *h = g_strdup_printf("%s cannot be opened", shown); explain(h, why); return 1; }
 
-    if (pe.console && !isatty(0) && !g_getenv("KANKA_IN_TERM")) { /* a text program needs a terminal to be seen in */
-        g_setenv("KANKA_IN_TERM", "1", TRUE); char **a = g_new0(char *, (gsize)argc + 5); int n = 0;
-        a[n++] = "kanka-term"; a[n++] = "--keep"; a[n++] = "-x"; a[n++] = argv[0]; a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
+    if (pe.console && !isatty(0) && !g_getenv("KROX_IN_TERM")) { /* a text program needs a terminal to be seen in */
+        g_setenv("KROX_IN_TERM", "1", TRUE); char **a = g_new0(char *, (gsize)argc + 5); int n = 0;
+        a[n++] = "krox-term"; a[n++] = "--keep"; a[n++] = "-x"; a[n++] = argv[0]; a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
         execvp(a[0], a); explain("The terminal did not start", g_strerror(errno)); return 1;
     }
     pid_t tp = 0;     /* say so at once, the rest takes a moment */
-    if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { execlp("kanka-run", "kanka-run", "--toast", shown, (char *)NULL); _exit(0); } }
+    if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { execlp("krox-run", "krox-run", "--toast", shown, (char *)NULL); _exit(0); } }
     bool vk = good_vulkan();
     const char *user = g_getenv("WINEDLLOVERRIDES");
     char *ov = g_strdup_printf("%s%sd3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=%s;winemenubuilder.exe=b", user ? user : "", user ? ";" : "", vk ? "n,b" : "b");
@@ -111,8 +115,10 @@ int main(int argc, char **argv) {
         if (!pe.console) { int z = open("/dev/null", O_RDWR); dup2(z, 0); dup2(z, 1); }
         dup2(p[1], 2); char **a = g_new0(char *, (gsize)argc + 5); int n = 0; a[n++] = "wine";
         if (msi) { a[n++] = "msiexec"; a[n++] = "/i"; } else if (bat) { a[n++] = "cmd"; a[n++] = "/c"; } else if (lnk) { a[n++] = "start"; a[n++] = "/wait"; a[n++] = "/unix"; }
-        a[n++] = path; for (int i = 2; i < argc; i++) a[n++] = argv[i];
-        execvp(a[0], a); dprintf(2, "KANKA-NOWINE\n"); _exit(126);
+        /* a name Windows understands (Z: is the whole system) spares a helper process */
+        char *win = g_strconcat("Z:", path, NULL); if (!msi && !bat && !lnk && !strchr(path, '\\')) g_strdelimit(win, "/", '\\'); else win = path;
+        a[n++] = win; for (int i = 2; i < argc; i++) a[n++] = argv[i];
+        execvp(a[0], a); dprintf(2, "KROX-NOWINE\n"); _exit(126);
     }
     close(p[1]); if (pid < 0) return 1;
     /* keep the end of what Wine says; helpers of the program may hold the pipe after it ended */
@@ -131,7 +137,7 @@ int main(int argc, char **argv) {
     double took = now() - t0; int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     if (code == 0 || pe.console) return code;
     char *head = g_strdup_printf("%s did not start", shown), *text = NULL, *miss = strstr(log->str, "err:module:import_dll Library ");
-    if (strstr(log->str, "KANKA-NOWINE")) text = g_strdup("The part of the system that runs Windows programs is missing.");
+    if (strstr(log->str, "KROX-NOWINE")) text = g_strdup("The part of the system that runs Windows programs is missing.");
     else if (miss) { miss += strlen("err:module:import_dll Library "); size_t l = strcspn(miss, " \n"); text = g_strdup_printf("It needs %.*s, which is not on this system. If the program came as a .zip, extract all of it first. Otherwise install what the maker lists under requirements, often \"Visual C++ Redistributable\".", (int)l, miss); }
     else if (took < 20 && anticheat(dir)) text = g_strdup("It uses an anti-cheat that only accepts real Windows. That cannot be fixed from here.");
     else if (took < 20) text = g_strdup_printf("It closed right after starting, with error %d. Not every Windows program works here yet; an older or 32-bit version sometimes does.", code);

@@ -1,0 +1,9 @@
+# As systemd ships it, but the desktop does not wait for the network.
+[Unit]
+Description=Permit User Sessions
+After=remote-fs.target nss-user-lookup.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-user-sessions start
+ExecStop=/usr/lib/systemd/systemd-user-sessions stop

@@ -10,7 +10,7 @@ for name, kw in (('BIOS disc', {}), ('UEFI Secure Boot stick', dict(uefi=True, u
     t = name.split()[0].lower(); v = VM(iso, D, tag='tb-' + t, **kw)
     ok(f'{name}: starts', v.login(600))
     for i in range(40):
-        if 'kanka-bar' in v.sh('pgrep -a kanka-bar'): break
+        if 'krox-bar' in v.sh('pgrep -a krox-bar'): break
         time.sleep(3)
     time.sleep(60); v.shot(f'/tmp/boot-{t}.png')
     used = int(v.sh("free -m | awk '/Mem/{print \"used=\" $2-$7}'").split('used=')[1].split()[0]); ok(f'{name}: {used} MB used, under 600', used < 600)

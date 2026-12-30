@@ -2,5 +2,5 @@
 Type=Application
 Name=Notepad++
 Comment=Text editor, a Windows program
-Exec=kanka-run /home/kanka/Apps/Notepad++/notepad++.exe
-Icon=accessories-text-editor
+Exec=krox-run /home/krox/Apps/Notepad++/notepad++.exe
+Icon=krox-npp

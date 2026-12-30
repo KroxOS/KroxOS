@@ -1,4 +1,4 @@
-/* kanka-wm: the window manager of KankaOS. Talks to the bar only through EWMH. */
+/* krox-wm: the window manager of KroxOS. Talks to the bar only through EWMH. */
 #define _GNU_SOURCE
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -52,7 +52,7 @@ struct Client {
  X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_DOCK) X(_NET_WM_WINDOW_TYPE_DESKTOP) \
  X(_NET_WM_WINDOW_TYPE_DIALOG) X(_NET_WM_WINDOW_TYPE_SPLASH) X(_NET_WM_WINDOW_TYPE_UTILITY) \
  X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_STRUT) X(_NET_WM_STRUT_PARTIAL) X(_NET_WM_PING) \
- X(_NET_WM_MOVERESIZE) X(_NET_SHOWING_DESKTOP) X(_NET_WM_ALLOWED_ACTIONS) X(_KANKA_LAUNCHER)
+ X(_NET_WM_MOVERESIZE) X(_NET_SHOWING_DESKTOP) X(_NET_WM_ALLOWED_ACTIONS) X(_KROX_LAUNCHER) X(_KROX_LOOK) X(_KROX_ICONIFY) X(_KROX_GLIDE) X(_NET_WM_ICON_GEOMETRY)
 #define X(a) A##a,
 enum { ATOMS(X) NATOMS };
 #undef X
@@ -280,7 +280,7 @@ static void draw(Client *c) {
         } else {
             ui_slab(k, -TITLE, top, w + TITLE, TITLE); ui_col(k, C_RAISED); cairo_fill(k);
         }
-        ui_text(k, txt, b + 10, top + TITLE / 2.0, imin((int)room, 4000), 15, 600, on || c->hung ? C_TEXT : C_MUTED);
+        ui_text(k, txt, b + 10, top + TITLE / 2.0, imin((int)room, 4000), 15, 600, on || c->hung ? C_ON : C_MUTED);
     }
     int kinds[3], n = 0;
     kinds[n++] = H_CLOSE; if (canmax) kinds[n++] = H_MAX; if (!isdlg) kinds[n++] = H_MIN;
@@ -289,7 +289,7 @@ static void draw(Client *c) {
         if (c->hover == kinds[i]) {
             ui_slab(k, x - 5, top, BTN, TITLE); ui_col(k, kinds[i] == H_CLOSE ? C_REDHI : C_LINE); cairo_fill(k);
         }
-        ui_col(k, on || c->hover == kinds[i] ? C_TEXT : C_MUTED); cairo_set_line_width(k, 1.6);
+        ui_col(k, c->hover == kinds[i] && kinds[i] == H_CLOSE ? C_ON : on || c->hover == kinds[i] ? C_TEXT : C_MUTED); cairo_set_line_width(k, 1.6);
         if (kinds[i] == H_CLOSE) {
             cairo_move_to(k, cx - 5, cy - 5); cairo_line_to(k, cx + 5, cy + 5);
             cairo_move_to(k, cx + 5, cy - 5); cairo_line_to(k, cx - 5, cy + 5);
@@ -318,7 +318,7 @@ static void draw_osd(void) {
     for (Client *c = mru; c && i < n; c = c->mru) {
         if (!listed(c) || c->skip) continue;
         if (c == tab_sel) { ui_slab(k, 8, 8 + i * 36, w - 30, 36); ui_col(k, C_RED); cairo_fill(k); }
-        ui_text(k, c->title[0] ? c->title : "Untitled", 32, 26 + i * 36, w - 70, 17, 600, c == tab_sel ? C_TEXT : C_MUTED);
+        ui_text(k, c->title[0] ? c->title : "Untitled", 32, 26 + i * 36, w - 70, 17, 600, c == tab_sel ? C_ON : C_MUTED);
         i++;
     }
     cairo_destroy(k); cairo_surface_destroy(s);
@@ -420,12 +420,14 @@ static void lay(Client *c) {
     }
     apply(c);
 }
+/* Tells krox-comp that the next jump is a wish, not a drag, so it may glide. */
+static void glide(Client *c) { long one = 1; setprop(c->frame, A_KROX_GLIDE, XA_CARDINAL, &one, 1); }
 static void set_max(Client *c, int m) {
     if (!managed(c) || c->max == m || (m && fixed_size(c))) return;
     if (!c->max && !c->full) c->old = c->g;
     c->max = m;
     if (!m && !c->full) c->g = c->old;
-    lay(c); publish_state(c);
+    glide(c); lay(c); publish_state(c);
 }
 static void set_full(Client *c, bool on) {
     if (!managed(c) || c->full == on) return;
@@ -480,7 +482,10 @@ static void focus_next(void) {
 static void set_iconic(Client *c, bool on) {
     if (!managed(c) || c->iconic == on) return;
     c->iconic = on;
-    if (on) XUnmapWindow(d, c->frame); else { XMapWindow(d, c->frame); }
+    unsigned long ni; long *ig = (long *)prop(c->win, A[A_NET_WM_ICON_GEOMETRY], XA_CARDINAL, 32, &ni);
+    if (ig && ni == 4) setprop(c->frame, A_KROX_ICONIFY, XA_CARDINAL, ig, 4); /* where it shrinks to and grows from */
+    if (ig) XFree(ig);
+    if (on) XUnmapWindow(d, c->frame); else XMapWindow(d, c->frame);
     for (Client *t = stack; t; t = t->next) if (t != c && t->trans == c->win) set_iconic(t, on);
     publish_state(c);
     if (on && focused == c) { focused = NULL; grab_buttons(c, false); focus_next(); }
@@ -552,7 +557,7 @@ static void manage(Window w, bool existing) {
     bool max = has_atom(w, A[A_NET_WM_STATE], A[A_NET_WM_STATE_MAXIMIZED_VERT]);
     if (!existing) place(c, &h); else keep_reachable(c);
     Rect f = frame_rect(c);
-    XSetWindowAttributes a = { .background_pixel = 0x161213, .border_pixel = 0, .bit_gravity = NorthWestGravity,
+    XSetWindowAttributes a = { .background_pixel = ui_look.t->panel, .border_pixel = 0, .bit_gravity = NorthWestGravity,
         .event_mask = SubstructureRedirectMask | SubstructureNotifyMask | ButtonPressMask | ButtonReleaseMask |
                       PointerMotionMask | LeaveWindowMask | ExposureMask };
     c->frame = XCreateWindow(d, root, f.x, f.y, (unsigned)f.w, (unsigned)f.h, 0, CopyFromParent, InputOutput, CopyFromParent,
@@ -657,7 +662,7 @@ static void end_drag(int x, int y) {
     Rect m = monitor_at(x, y);
     if (fixed_size(c)) return;
     int want = y <= m.y + 1 ? M_FULL : x <= m.x + 1 ? M_LEFT : x >= m.x + m.w - 2 ? M_RIGHT : M_NONE;
-    if (want) { c->old = drag.g; c->g.x = clamp(x, m.x, m.x + m.w - 1) - c->g.w / 2; c->max = want; lay(c); publish_state(c); }
+    if (want) { c->old = drag.g; c->g.x = clamp(x, m.x, m.x + m.w - 1) - c->g.w / 2; c->max = want; glide(c); lay(c); publish_state(c); }
 }
 
 static void on_button(XButtonEvent *e) {
@@ -710,7 +715,7 @@ static void grab_keys(void) {
     XUngrabKey(d, AnyKey, AnyModifier, root);
     static const struct { KeySym k; unsigned m; } keys[] = {
         { XK_Super_L, 0 }, { XK_Super_R, 0 }, { XK_Tab, Mod1Mask }, { XK_Tab, Mod1Mask | ShiftMask }, { XK_F4, Mod1Mask },
-        { XK_t, ControlMask | Mod1Mask }, { XK_Print, 0 } };
+        { XK_t, ControlMask | Mod1Mask }, { XK_Escape, ControlMask | ShiftMask }, { XK_Print, 0 } };
     unsigned mods[] = { 0, LockMask, numlock, numlock | LockMask };
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
         KeyCode k = XKeysymToKeycode(d, keys[i].k);
@@ -750,13 +755,15 @@ static void on_key(XKeyEvent *e) {
     if (k == XK_Tab && (m & Mod1Mask)) { tab_step(m & ShiftMask); return; }
     if (k == XK_Escape && tab_sel) { tab_sel = NULL; XUnmapWindow(d, osd); XUngrabKeyboard(d, CurrentTime); return; }
     if (k == XK_F4 && (m & Mod1Mask)) { if (focused) ask_close(focused); return; }
-    if (k == XK_t && (m & ControlMask)) { spawn("exec kanka-term"); return; }
-    if (k == XK_Print) { spawn("exec kanka-shot"); return; }
+    if (k == XK_Escape && (m & ControlMask)) { spawn("exec krox-tasks"); return; }
+    if (k == XK_t && (m & ControlMask)) { spawn("exec krox-term"); return; }
+    if (k == XK_Print) { spawn("exec krox-shot"); return; }
     if (!(m & Mod4Mask)) return;
     switch (k) {
-    case XK_e: spawn("exec kanka-files"); break;
-    case XK_t: spawn("exec kanka-term"); break;
-    case XK_i: spawn("exec kanka-settings"); break;
+    case XK_e: spawn("exec krox-files"); break;
+    case XK_t: spawn("exec krox-term"); break;
+    case XK_Tab: tab_step(m & ShiftMask); break;
+    case XK_i: spawn("exec krox-settings"); break;
     case XK_d: show_desktop(); break;
     case XK_space: { XkbStateRec s; if (XkbGetState(d, XkbUseCoreKbd, &s) == Success) XkbLockGroup(d, XkbUseCoreKbd, s.locked_group ? 0 : 1); break; }
     case XK_Escape: if (focused) XKillClient(d, focused->win); break;
@@ -772,10 +779,10 @@ static void on_keyup(XKeyEvent *e) {
     if ((k == XK_Super_L || k == XK_Super_R) && super_alone) {
         super_alone = false; XUngrabKeyboard(d, CurrentTime);
         XEvent m; memset(&m, 0, sizeof m);
-        m.xclient.type = ClientMessage; m.xclient.window = root; m.xclient.message_type = A[A_KANKA_LAUNCHER]; m.xclient.format = 32;
+        m.xclient.type = ClientMessage; m.xclient.window = root; m.xclient.message_type = A[A_KROX_LAUNCHER]; m.xclient.format = 32;
         XSendEvent(d, root, False, StructureNotifyMask, &m);
     }
-    if ((k == XK_Alt_L || k == XK_Alt_R || k == XK_Meta_L) && tab_sel) {
+    if ((k == XK_Alt_L || k == XK_Alt_R || k == XK_Meta_L || k == XK_Super_L || k == XK_Super_R) && tab_sel) {
         Client *c = tab_sel; tab_sel = NULL; XUnmapWindow(d, osd); XUngrabKeyboard(d, CurrentTime); activate(c);
     }
 }
@@ -840,6 +847,7 @@ static void on_message(XClientMessageEvent *e) {
 }
 static void on_property(XPropertyEvent *e) {
     Client *c = find(e->window);
+    if (e->window == root && e->atom == A[A_KROX_LOOK]) { ui_load(); for (Client *o = stack; o; o = o->next) draw(o); return; }
     if (!c || c->win != e->window) return;
     if (!managed(c)) {
         if (e->atom == A[A_NET_WM_STRUT_PARTIAL] || e->atom == A[A_NET_WM_STRUT]) {
@@ -899,7 +907,8 @@ static void handle(XEvent *e) {
 }
 
 int main(void) {
-    if (!(d = XOpenDisplay(NULL))) { fputs("kanka-wm: no display\n", stderr); return 1; }
+    ui_load();
+    if (!(d = XOpenDisplay(NULL))) { fputs("krox-wm: no display\n", stderr); return 1; }
     scr = DefaultScreen(d); root = RootWindow(d, scr); sw = DisplayWidth(d, scr); sh = DisplayHeight(d, scr);
     XSetErrorHandler(on_xerror); XSetIOErrorHandler(on_xio);
     struct sigaction sa = { .sa_handler = on_term }; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
@@ -907,7 +916,7 @@ int main(void) {
     XInternAtoms(d, (char **)atom_names, NATOMS, False, A);
     XSelectInput(d, root, SubstructureRedirectMask | SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask);
     XSync(d, False);
-    if (other_wm) { fputs("kanka-wm: another window manager is running\n", stderr); return 1; }
+    if (other_wm) { fputs("krox-wm: another window manager is running\n", stderr); return 1; }
     int err; if (!XRRQueryExtension(d, &rr_base, &err)) rr_base = -1000; else XRRSelectInput(d, root, RRScreenChangeNotifyMask);
     XSetWindowAttributes a = { .override_redirect = True, .event_mask = 0 };
     check = XCreateWindow(d, root, -10, -10, 1, 1, 0, 0, InputOnly, CopyFromParent, CWOverrideRedirect, &a);
@@ -915,7 +924,7 @@ int main(void) {
     osd = XCreateSimpleWindow(d, root, 0, 0, 10, 10, 0, 0, 0x161213);
     XChangeWindowAttributes(d, osd, CWOverrideRedirect, &a);
     long cw = (long)check; setprop(root, A_NET_SUPPORTING_WM_CHECK, XA_WINDOW, &cw, 1); setprop(check, A_NET_SUPPORTING_WM_CHECK, XA_WINDOW, &cw, 1);
-    XChangeProperty(d, check, A[A_NET_WM_NAME], A[AUTF8_STRING], 8, PropModeReplace, (const unsigned char *)"KankaWM", 7);
+    XChangeProperty(d, check, A[A_NET_WM_NAME], A[AUTF8_STRING], 8, PropModeReplace, (const unsigned char *)"KroxWM", 7);
     long sup[NATOMS]; int n = 0; for (int i = 0; i < NATOMS; i++) if (!strncmp(atom_names[i], "_NET", 4)) sup[n++] = (long)A[i];
     setprop(root, A_NET_SUPPORTED, XA_ATOM, sup, n);
     long one = 1, z[2] = { 0, 0 }; setprop(root, A_NET_NUMBER_OF_DESKTOPS, XA_CARDINAL, &one, 1);

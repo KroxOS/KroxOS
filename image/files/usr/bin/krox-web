@@ -1,0 +1,6 @@
+#!/bin/sh
+# The browser. "Basic" keeps it from asking for a password wallet; without a graphics card it says so at once.
+set -- --password-store=basic --no-first-run --no-default-browser-check "$@"
+grep -qs theme=gunduz "$HOME/.config/krox/look" || set -- --force-dark-mode "$@"
+ls /dev/dri/renderD* >/dev/null 2>&1 || set -- --disable-gpu "$@"
+exec brave-browser "$@"

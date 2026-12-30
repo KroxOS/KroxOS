@@ -3,7 +3,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 B = ROOT + '/build/'
 procs = []; bad = []
 def start(cmd, **k):
-    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open('/tmp/kanka-test.log', 'a'), **k); procs.append(p); return p
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open('/tmp/krox-test.log', 'a'), **k); procs.append(p); return p
 def stop():
     for p in reversed(procs):
         if p.poll() is None: p.kill()

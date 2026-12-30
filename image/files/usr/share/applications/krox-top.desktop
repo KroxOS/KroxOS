@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Task manager
+Comment=What is running, and how to stop it
+Exec=krox-tasks
+Icon=krox-tasks

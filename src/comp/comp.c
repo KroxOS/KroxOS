@@ -1,0 +1,254 @@
+/* krox-comp: shadows and movement. Windows grow in, fade out, fly to the bar and glide when maximized.
+   If it dies, X shows the windows plainly again, so nothing depends on it. */
+#define _GNU_SOURCE
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/extensions/Xcomposite.h>
+#include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/extensions/Xrender.h>
+#include <X11/extensions/shape.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include "../common/theme_data.h"
+
+enum { R = 16, OFF = 6 };                       /* shadow reach and drop */
+enum { K_NONE, K_IN, K_OUT, K_GLIDE };
+typedef struct { double x, y, w, h; } Box;
+typedef struct W W;
+struct W {
+    Window id; int x, y, w, h, bw; bool mapped, argb, popup, input_only, dead, shaped, hidden, glide, bare;
+    Visual *vis; Pixmap pix; Picture pic; Damage dam; int pw, ph;
+    int kind; double t0, len; Box from; bool to_bar; double shown; /* opacity last drawn */
+    W *below;                                   /* next one down */
+};
+static Display *d; static int scr, sw, sh, dam_ev; static Window root, overlay, owner; static W *top;
+static Picture front, back; static Pixmap backpix; static XserverRegion dirty; static bool any, animate, direct;
+static Picture shadow, black; static volatile sig_atomic_t quit; static Atom a_ico, a_glide, a_look, a_root, a_type, a_desk, a_dock;
+static Picture wallpic;
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6; }
+static int xerr(Display *p, XErrorEvent *e) { (void)p; (void)e; return 0; }
+static int xio(Display *p) { (void)p; _exit(1); }
+static void term(int s) { (void)s; quit = 1; }
+
+static void add(Box b) {
+    XRectangle r = { (short)floor(b.x) - R - 2, (short)floor(b.y) - R - 2, (unsigned short)(ceil(b.w) + 2 * R + 6), (unsigned short)(ceil(b.h) + 2 * R + OFF + 6) };
+    XserverRegion g = XFixesCreateRegion(d, &r, 1); XFixesUnionRegion(d, dirty, dirty, g); XFixesDestroyRegion(d, g); any = true;
+}
+static Box box(const W *w) { return (Box){ w->x, w->y, w->w + 2 * w->bw, w->h + 2 * w->bw }; }
+static void all(void) { add((Box){ 0, 0, sw, sh }); }
+static W *find(Window id) { for (W *w = top; w; w = w->below) if (w->id == id && !w->dead) return w; return NULL; }
+static double ease(double t) { double u = 1 - t; return 1 - u * u * u; }
+static Box mix(Box a, Box b, double t) { return (Box){ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.w + (b.w - a.w) * t, a.h + (b.h - a.h) * t }; }
+static Box small(Box b, double s) { return (Box){ b.x + b.w * (1 - s) / 2, b.y + b.h * (1 - s) / 2, b.w * s, b.h * s }; }
+
+/* Where and how solid the window is at this moment. */
+static Box at(const W *w, double t, double *o) {
+    Box b = box(w); *o = 1;
+    if (!w->kind) return b;
+    double p = (t - w->t0) / w->len; p = p < 0 ? 0 : p > 1 ? 1 : p; double e = ease(p);
+    if (w->kind == K_GLIDE) return mix(w->from, b, e);
+    if (w->kind == K_IN) { *o = p; return mix(w->from, b, e); }
+    *o = 1 - p; return mix(b, w->from, w->to_bar ? e : p * p);
+}
+static void go(W *w, int kind, double len, Box from) { w->kind = kind; w->t0 = now(); w->len = len; w->from = from; add(from); add(box(w)); }
+
+static void drop_pix(W *w) { if (w->pic) XRenderFreePicture(d, w->pic); if (w->pix) XFreePixmap(d, w->pix); w->pic = None; w->pix = None; }
+static void take_pix(W *w) {
+    if (w->pic || !w->mapped || w->input_only) return;
+    w->pix = XCompositeNameWindowPixmap(d, w->id); w->pw = w->w + 2 * w->bw; w->ph = w->h + 2 * w->bw;
+    XRenderPictFormat *f = XRenderFindVisualFormat(d, w->vis); XRenderPictureAttributes a = { .subwindow_mode = IncludeInferiors };
+    if (w->pix && f) w->pic = XRenderCreatePicture(d, w->pix, f, CPSubwindowMode, &a);
+}
+static bool prop4(Window id, Atom p, long *out) {
+    Atom t; int f; unsigned long n, l; unsigned char *v = NULL; bool ok = false;
+    if (XGetWindowProperty(d, id, p, 0, 4, False, XA_CARDINAL, &t, &f, &n, &l, &v) == Success && v && f == 32 && n >= 1) { for (unsigned long i = 0; i < 4 && i < n; i++) out[i] = ((long *)v)[i]; ok = true; }
+    if (v) XFree(v);
+    return ok;
+}
+static bool type_is(Window id, Atom want) {
+    Atom t; int f; unsigned long n, l; unsigned char *v = NULL; bool ok = false;
+    if (XGetWindowProperty(d, id, a_type, 0, 8, False, XA_ATOM, &t, &f, &n, &l, &v) == Success && v && f == 32) for (unsigned long i = 0; i < n; i++) ok |= ((Atom *)v)[i] == want;
+    if (v) XFree(v);
+    return ok;
+}
+static void on_map(W *w, bool quiet) {
+    w->mapped = true; drop_pix(w);
+    /* the desktop and the bar neither move nor cast shadows */
+    w->bare = type_is(w->id, a_desk) || type_is(w->id, a_dock);
+    if (w->input_only) return;
+    long g[4]; Box b = box(w); w->to_bar = false;
+    if (!quiet && animate && !w->bare && b.w > 8 && b.h > 8) {
+        if (prop4(w->id, a_ico, g)) { w->to_bar = true; go(w, K_IN, 190, (Box){ g[0], g[1], g[2], g[3] }); XDeleteProperty(d, w->id, a_ico); }
+        else if (w->popup) go(w, K_IN, 90, (Box){ b.x, b.y + 6, b.w, b.h });
+        else go(w, K_IN, 150, small(b, .95));
+    } else w->kind = K_NONE;
+    add(b);
+}
+static void finish(W *w);
+static void on_unmap(W *w) {
+    if (!w->mapped) return;
+    long g[4]; Box b = box(w); w->mapped = false; add(b);
+    if (animate && w->pic && !w->bare && !w->input_only && b.w > 8) {   /* its last picture is kept to fade away */
+        if (prop4(w->id, a_ico, g)) { w->to_bar = true; go(w, K_OUT, 190, (Box){ g[0], g[1], g[2], g[3] }); }
+        else { w->to_bar = false; go(w, K_OUT, w->popup ? 70 : 120, w->popup ? b : small(b, .96)); }
+    } else { w->kind = K_NONE; drop_pix(w); }
+}
+static void unlink_w(W *w) { for (W **p = &top; *p; p = &(*p)->below) if (*p == w) { *p = w->below; return; } }
+static void finish(W *w) {
+    int k = w->kind; w->kind = K_NONE; add(w->from); add(box(w));
+    if (k == K_OUT && !w->mapped) { drop_pix(w); if (w->dead) { unlink_w(w); free(w); } }
+}
+static void add_win(Window id, bool quiet) {
+    XWindowAttributes a; if (id == overlay || id == owner || find(id) || !XGetWindowAttributes(d, id, &a)) return;
+    W *w = calloc(1, sizeof *w); if (!w) return;
+    *w = (W){ .id = id, .x = a.x, .y = a.y, .w = a.width, .h = a.height, .bw = a.border_width, .popup = a.override_redirect, .input_only = a.class == InputOnly, .vis = a.visual, .argb = a.depth == 32 };
+    XRectangle *q; int n, o; if ((q = XShapeGetRectangles(d, id, ShapeBounding, &n, &o))) { w->shaped = n != 1; XFree(q); }
+    w->below = top; top = w; XSelectInput(d, id, PropertyChangeMask); XShapeSelectInput(d, id, ShapeNotifyMask);
+    if (!w->input_only) w->dam = XDamageCreate(d, id, XDamageReportNonEmpty);
+    if (a.map_state == IsViewable) on_map(w, quiet);
+}
+static void restack(W *w, Window above) { /* directly over this sibling; None is the bottom */
+    if ((w->below && w->below->id == above && !w->below->dead) || (!w->below && !above)) return;
+    unlink_w(w); W **p = &top; if (above) while (*p && ((*p)->id != above || (*p)->dead)) p = &(*p)->below; else while (*p) p = &(*p)->below;
+    w->below = *p; *p = w; add(box(w));
+}
+
+/* ---- pictures ---- */
+static void make_shadow(void) {
+    enum { S = 4 * R }; static unsigned char px[S * S]; Pixmap p = XCreatePixmap(d, root, S, S, 8);
+    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+        double fx = fmin(x + .5, S - x - .5) / (2.0 * R), fy = fmin(y + .5, S - y - .5) / (2.0 * R), v = fx * fx * (3 - 2 * fx) * fy * fy * (3 - 2 * fy); px[y * S + x] = (unsigned char)(v * 150);
+    }
+    XImage *im = XCreateImage(d, NULL, 8, ZPixmap, 0, (char *)px, S, S, 8, S); GC g = XCreateGC(d, p, 0, NULL); XPutImage(d, p, g, im, 0, 0, 0, 0, S, S); im->data = NULL; XDestroyImage(im); XFreeGC(d, g);
+    shadow = XRenderCreatePicture(d, p, XRenderFindStandardFormat(d, PictStandardA8), 0, NULL); XFreePixmap(d, p);
+    XRenderColor k = { 0, 0, 0, 0xffff }; black = XRenderCreateSolidFill(d, &k);
+}
+static void piece(int sx, int sy, int swd, int sht, int x, int y, int w, int h) { /* one of nine parts, stretched if needed */
+    if (w <= 0 || h <= 0) return;
+    XTransform t = { { { XDoubleToFixed((double)swd / w), 0, XDoubleToFixed(sx) }, { 0, XDoubleToFixed((double)sht / h), XDoubleToFixed(sy) }, { 0, 0, XDoubleToFixed(1) } } };
+    XRenderSetPictureTransform(d, shadow, &t); XRenderComposite(d, PictOpOver, black, shadow, back, 0, 0, 0, 0, x, y, (unsigned)w, (unsigned)h);
+}
+static void draw_shadow(Box b, double o) {
+    if (o < .5) return;
+    int c = 2 * R, x = (int)b.x - R, y = (int)b.y - R + OFF, w = (int)b.w + 2 * R, h = (int)b.h + 2 * R; if (w < 2 * c || h < 2 * c) return;
+    piece(0, 0, c, c, x, y, c, c); piece(c, 0, c, c, x + w - c, y, c, c); piece(0, c, c, c, x, y + h - c, c, c); piece(c, c, c, c, x + w - c, y + h - c, c, c);
+    piece(c - 1, 0, 1, c, x + c, y, w - 2 * c, c); piece(c - 1, c, 1, c, x + c, y + h - c, w - 2 * c, c); piece(0, c - 1, c, 1, x, y + c, c, h - 2 * c); piece(c, c - 1, c, 1, x + w - c, y + c, c, h - 2 * c);
+}
+static void get_wall(void) {
+    long v[4]; if (wallpic) XRenderFreePicture(d, wallpic);
+    wallpic = None; Atom t; int f; unsigned long n, l; unsigned char *p = NULL; (void)v;
+    if (XGetWindowProperty(d, root, a_root, 0, 1, False, XA_PIXMAP, &t, &f, &n, &l, &p) == Success && p && n == 1) wallpic = XRenderCreatePicture(d, *(Pixmap *)p, XRenderFindVisualFormat(d, DefaultVisual(d, scr)), 0, NULL);
+    if (p) XFree(p);
+}
+static void make_back(void) {
+    if (back) XRenderFreePicture(d, back);
+    if (backpix) XFreePixmap(d, backpix);
+    XRenderPictFormat *f = XRenderFindVisualFormat(d, DefaultVisual(d, scr)); backpix = XCreatePixmap(d, root, (unsigned)sw, (unsigned)sh, (unsigned)DefaultDepth(d, scr)); back = XRenderCreatePicture(d, backpix, f, 0, NULL);
+    if (!front) { XRenderPictureAttributes a = { .subwindow_mode = IncludeInferiors }; front = XRenderCreatePicture(d, overlay, f, CPSubwindowMode, &a); }
+}
+static void draw_w(W *w, double t) {
+    double o; Box b = at(w, t, &o); take_pix(w); if (!w->pic) return;
+    if (!w->bare && !w->argb && !w->shaped) draw_shadow(b, o);
+    Picture mask = None; if (o < .995) { XRenderColor k = { 0, 0, 0, (unsigned short)(o * 65535) }; mask = XRenderCreateSolidFill(d, &k); }
+    bool scaled = w->kind && (fabs(b.w - w->pw) > .5 || fabs(b.h - w->ph) > .5); int bwd = (int)lround(b.w), bht = (int)lround(b.h); if (bwd < 1 || bht < 1) { if (mask) XRenderFreePicture(d, mask); return; }
+    double fx = scaled ? (double)w->pw / bwd : 1, fy = scaled ? (double)w->ph / bht : 1;
+    XTransform m = { { { XDoubleToFixed(fx), 0, 0 }, { 0, XDoubleToFixed(fy), 0 }, { 0, 0, XDoubleToFixed(1) } } };
+    XRenderSetPictureTransform(d, w->pic, &m); XRenderSetPictureFilter(d, w->pic, scaled ? FilterBilinear : FilterNearest, NULL, 0);
+    XserverRegion clip = None;
+    if (w->shaped && !scaled && w->mapped) { clip = XFixesCreateRegionFromWindow(d, w->id, WindowRegionBounding); XFixesTranslateRegion(d, clip, (int)b.x, (int)b.y); XFixesIntersectRegion(d, clip, clip, dirty); XFixesSetPictureClipRegion(d, back, 0, 0, clip); }
+    XRenderComposite(d, w->argb || mask || (w->shaped && scaled) ? PictOpOver : PictOpSrc, w->pic, mask, back, 0, 0, 0, 0, (int)lround(b.x), (int)lround(b.y), (unsigned)bwd, (unsigned)bht);
+    if (clip) { XFixesSetPictureClipRegion(d, back, 0, 0, dirty); XFixesDestroyRegion(d, clip); }
+    if (mask) XRenderFreePicture(d, mask);
+}
+static void up(W *w, double t) { if (!w) return; up(w->below, t); if ((w->mapped || w->kind == K_OUT) && !w->input_only && w->x < sw && w->y < sh && w->x + w->w > -R && w->y + w->h > -R) draw_w(w, t); }
+static void paint(void) {
+    double t = now();
+    XFixesSetPictureClipRegion(d, back, 0, 0, dirty); XFixesSetPictureClipRegion(d, front, 0, 0, dirty);
+    if (wallpic) XRenderComposite(d, PictOpSrc, wallpic, None, back, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh); else XRenderComposite(d, PictOpSrc, black, None, back, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
+    up(top, t);
+    XRenderComposite(d, PictOpSrc, back, None, front, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
+    XFixesSetRegion(d, dirty, NULL, 0); any = false;
+}
+/* A game over the whole screen talks to the screen directly, with nothing in between. */
+static void check_direct(void) {
+    W *f = NULL; for (W *w = top; w; w = w->below) if (w->mapped && !w->input_only && w->w > 1 && w->h > 1) { f = w; break; }
+    bool want = f && !f->bare && !f->argb && !f->kind && f->x <= 0 && f->y <= 0 && f->x + f->w >= sw && f->y + f->h >= sh;
+    if (want == direct) return;
+    direct = want; if (want) { XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XUnmapWindow(d, overlay); for (W *w = top; w; w = w->below) drop_pix(w); }
+    else { XCompositeRedirectSubwindows(d, root, CompositeRedirectManual); XMapWindow(d, overlay); for (W *w = top; w; w = w->below) drop_pix(w); all(); }
+}
+static void look(void) { Look l = krox_look(); animate = l.anim; }
+
+static void handle(XEvent *e) {
+    W *w;
+    if (e->type == dam_ev + XDamageNotify) {
+        XDamageNotifyEvent *n = (void *)e; w = find(n->drawable); XserverRegion r = XFixesCreateRegion(d, NULL, 0); XDamageSubtract(d, n->damage, None, r);
+        if (w && w->mapped) { if (w->kind) add(box(w)); else { XFixesTranslateRegion(d, r, w->x + w->bw, w->y + w->bw); XFixesUnionRegion(d, dirty, dirty, r); any = true; } }
+        XFixesDestroyRegion(d, r); return;
+    }
+    switch (e->type) {
+    case CreateNotify: if (e->xcreatewindow.parent == root) add_win(e->xcreatewindow.window, false); break;
+    case MapNotify: if ((w = find(e->xmap.window))) on_map(w, false); break;
+    case UnmapNotify: if ((w = find(e->xunmap.window))) on_unmap(w); break;
+    case ReparentNotify: if (e->xreparent.parent == root) { add_win(e->xreparent.window, false); break; } /* fall through */
+    case DestroyNotify:
+        if ((w = find(e->type == DestroyNotify ? e->xdestroywindow.window : e->xreparent.window))) {
+            if (e->type == ReparentNotify) { w->mapped = false; w->kind = K_NONE; if (w->dam) XDamageDestroy(d, w->dam); }
+            on_unmap(w); w->dead = true; add(box(w)); if (w->kind != K_OUT) { drop_pix(w); unlink_w(w); free(w); }
+        } break;
+    case ConfigureNotify: {
+        XConfigureEvent *c = &e->xconfigure;
+        if (c->window == root) { if (c->width != sw || c->height != sh) { sw = c->width; sh = c->height; make_back(); all(); } break; }
+        if (!(w = find(c->window))) break;
+        Box old = box(w); bool size = c->width != w->w || c->height != w->h || c->border_width != w->bw, moved = size || c->x != w->x || c->y != w->y;
+        w->x = c->x; w->y = c->y; w->w = c->width; w->h = c->height; w->bw = c->border_width; w->popup = c->override_redirect;
+        if (moved && w->mapped) { add(old); add(box(w)); if (w->glide && animate) go(w, K_GLIDE, 170, old); w->glide = false; }
+        if (size) drop_pix(w);
+        restack(w, c->above); break; }
+    case CirculateNotify: if ((w = find(e->xcirculate.window))) { restack(w, e->xcirculate.place == PlaceOnTop && top ? top->id : None); add(box(w)); } break;
+    case PropertyNotify:
+        if (e->xproperty.window == root) { if (e->xproperty.atom == a_root) { get_wall(); all(); } else if (e->xproperty.atom == a_look) { look(); all(); } }
+        else if (e->xproperty.atom == a_glide && e->xproperty.state == PropertyNewValue && (w = find(e->xproperty.window))) w->glide = true;
+        break;
+    default: {
+        static int sb = -1, x; if (sb < 0) XShapeQueryExtension(d, &sb, &x);
+        if (e->type == sb + ShapeNotify && (w = find(((XShapeEvent *)e)->window)) && ((XShapeEvent *)e)->kind == ShapeBounding) { w->shaped = ((XShapeEvent *)e)->shaped; add(box(w)); } }
+    }
+}
+int main(void) {
+    if (!(d = XOpenDisplay(NULL))) { fputs("krox-comp: no display\n", stderr); return 1; }
+    int e, r, maj = 0, min = 4; scr = DefaultScreen(d); root = RootWindow(d, scr); sw = DisplayWidth(d, scr); sh = DisplayHeight(d, scr); XSetErrorHandler(xerr); XSetIOErrorHandler(xio);
+    if (!XCompositeQueryExtension(d, &e, &r) || !XCompositeQueryVersion(d, &maj, &min) || !XDamageQueryExtension(d, &dam_ev, &r) || !XFixesQueryExtension(d, &e, &r) || !XRenderQueryExtension(d, &e, &r)) { fputs("krox-comp: the screen cannot do this\n", stderr); return 1; }
+    int fm = 5, fn = 0, dm = 1, dn = 1; XFixesQueryVersion(d, &fm, &fn); XDamageQueryVersion(d, &dm, &dn);
+    a_ico = XInternAtom(d, "_KROX_ICONIFY", False); a_glide = XInternAtom(d, "_KROX_GLIDE", False); a_look = XInternAtom(d, "_KROX_LOOK", False); a_root = XInternAtom(d, "_XROOTPMAP_ID", False);
+    a_type = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False); a_desk = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DESKTOP", False); a_dock = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
+    char nm[32]; snprintf(nm, sizeof nm, "_NET_WM_CM_S%d", scr); Atom cm = XInternAtom(d, nm, False);
+    if (XGetSelectionOwner(d, cm)) { fputs("krox-comp: another one is running\n", stderr); return 1; }
+    owner = XCreateSimpleWindow(d, root, -5, -5, 1, 1, 0, 0, 0); XSetSelectionOwner(d, cm, owner, CurrentTime);
+    struct sigaction sa = { .sa_handler = term }; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
+    look(); XGrabServer(d); XSelectInput(d, root, SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask); XCompositeRedirectSubwindows(d, root, CompositeRedirectManual);
+    overlay = XCompositeGetOverlayWindow(d, root); XserverRegion none = XFixesCreateRegion(d, NULL, 0); XFixesSetWindowShapeRegion(d, overlay, ShapeInput, 0, 0, none); XFixesDestroyRegion(d, none);
+    dirty = XFixesCreateRegion(d, NULL, 0); make_shadow(); make_back(); get_wall();
+    Window q, p, *k = NULL; unsigned n = 0; if (XQueryTree(d, root, &q, &p, &k, &n)) { for (unsigned i = 0; i < n; i++) add_win(k[i], true); if (k) XFree(k); }
+    XUngrabServer(d); all(); double last = 0;
+    while (!quit) {
+        while (XPending(d)) { XEvent ev; XNextEvent(d, &ev); handle(&ev); }
+        double t = now(); bool moving = false;
+        for (W *w = top, *nx; w; w = nx) { nx = w->below; if (!w->kind) continue; if (t - w->t0 >= w->len) finish(w); else { double o; add(at(w, t, &o)); add(at(w, last, &o)); moving = true; } }
+        check_direct();
+        if (any && !direct) { if (t - last >= 7) { paint(); last = t; } } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
+        XSync(d, False); if (XPending(d)) continue;
+        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, moving || (any && !direct) ? 8 : -1);
+    }
+    XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XCompositeReleaseOverlayWindow(d, root); XSync(d, False); return 0;
+}
