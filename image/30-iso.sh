@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: 30-iso.sh ROOT DOWNLOADS OUT.iso   (reads ROOT, changes nothing in it)
+# usage: KROX=system.img 30-iso.sh ROOT DOWNLOADS OUT.iso   (reads ROOT, changes nothing in it)
 # One file that starts from a stick or a disc, with BIOS, UEFI and Secure Boot (Ubuntu's signed start files).
 set -euo pipefail
 R=${1:?ROOT} D=${2:?DOWNLOADS} O=${3:?OUT}; here=$(dirname "$(readlink -f "$0")"); W=$(mktemp -d "$(dirname "$O")/iso.XXXXXX"); I="$W/cd"
@@ -21,11 +21,14 @@ cp -a --no-preserve=ownership "$here/files/." "$L/"; mkdir -p "$L/home/krox"; cp
 chown -R 0:0 "$L"; chown -R 1000:1000 "$L/home/krox"; chmod 750 "$L/home/krox"; chmod 440 "$L/etc/sudoers.d/krox"
 git -C "$top" describe --always --dirty > "$L/etc/krox-build" 2>/dev/null || true
 mksquashfs "$L" "$I/live/krox.squashfs" -noappend -quiet -no-progress -comp zstd
-sed "s/noresume/noresume ${EXTRA_OPTS:-}/" "$here/grub.cfg" > "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
+sed "s/noresume/noresume ${EXTRA_OPTS:-}/; s|/krox/kernel$|/krox/kernel ${KROX_OPTS:-}|" "$here/grub.cfg" > "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
 grub-mkfont -s 22 -o "$I/boot/grub/fonts/krox.pf2" "$here/../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"
 cp /usr/share/grub/unicode.pf2 "$I/boot/grub/fonts/"
 cp /usr/lib/grub/i386-pc/*.{mod,lst} "$I/boot/grub/i386-pc/"
 grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$I/boot/grub/i386-pc/eltorito.img" biosdisk iso9660 part_gpt part_msdos search
+# our own kernel and its system
+if [ -n "${KROX:-}" ]; then mkdir -p "$I/krox"; make -C "$top" kernel >/dev/null; cp "$top/build/krox-kernel" "$I/krox/kernel"; cp "$KROX" "$I/krox/system.img"; fi
+mkdir -p "$I/boot/grub/x86_64-efi"; cp /usr/lib/grub/x86_64-efi/*.{mod,lst} "$I/boot/grub/x86_64-efi/"
 S="$D/sb/usr/lib"
 cp "$(ls "$S"/shim/shimx64.efi.signed.latest "$S"/shim/shimx64.efi.signed 2>/dev/null | head -1)" "$I/EFI/BOOT/BOOTX64.EFI"
 cp "$S/grub/x86_64-efi-signed/gcdx64.efi.signed" "$I/EFI/BOOT/grubx64.efi"; cp "$S/shim/mmx64.efi" "$I/EFI/BOOT/"
