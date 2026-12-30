@@ -74,7 +74,7 @@ Thread *thread_new(Proc *p, u64 stack_src) {
     (void)stack_src; Thread *t = kzalloc(sizeof *t); t->kstack = stack_get(); t->tid = next_tid++; li(&t->run); li(&t->tq); laddt(&tid_hash[t->tid & 255], &t->hash); t->cpu_mask = 1;
     u8 *raw = kzalloc(fpu_size + 80); u8 *al = (u8 *)UP((u64)raw + 8, 64); ((void **)al)[-1] = raw; t->fpu = al; *(u16 *)al = 0x37f; *(u32 *)(al + 24) = 0x1f80;
     if (!p) { p = kzalloc(sizeof *p); p->pid = p->pgid = p->sid = t->tid; li(&p->kids); li(&p->sib); li(&p->threads); li(&p->timers); wq_init(&p->wait); laddt(&procs, &p->all); nprocs++; p->start = now_ns(); p->exitsig = SIGCHLD; p->dumpable = true;
-        for (int i = 0; i < 16; i++) p->rl[i][0] = p->rl[i][1] = ~0ul; p->rl[3][0] = 8 << 20; p->rl[7][0] = 1024; p->rl[7][1] = 524288; p->rl[4][0] = 0; }
+        for (int i = 0; i < 16; i++) p->rl[i][0] = p->rl[i][1] = ~0ul; p->rl[3][0] = 8 << 20; p->rl[7][0] = 1024; p->rl[7][1] = 524288; p->rl[4][0] = 0; p->rl[6][0] = p->rl[6][1] = 1024; }
     t->p = p; laddt(&p->threads, &t->inproc); p->nthreads++; return t;
 }
 static void ready(Thread *t) { Regs *r = t->regs = (Regs *)((u64)t->kstack + KSTACK * PG) - 1; (void)r; u64 *s = (u64 *)r; *--s = (u64)new_thread; for (int i = 0; i < 6; i++) *--s = 0; t->ksp = (u64)s; }
@@ -86,7 +86,7 @@ void start_init(Thread *t, const char *path) {
 }
 i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if ((fl & 0x10000 && !(fl & 0x800)) || (fl & 0x800 && !(fl & 0x100))) return -EINVAL;
-    if (mem_free < 256) return -ENOMEM;
+    if (mem_free < (PRIV(cur->p) ? 3000 : 8192)) return -ENOMEM; if (nprocs > 4000 || (PRIV(cur->p) ? 0 : nprocs > 3500)) return -EAGAIN; if (!PRIV(cur->p) && !(fl & 0x10000)) { u64 k = 0; EACH(i, &procs) k += OF(i, Proc, all)->uid == cur->p->uid; if (k >= cur->p->rl[6][0]) return -EAGAIN; }
     Proc *o = cur->p; Thread *t; stat_fork++;
     if (fl & 0x10000) t = thread_new(o, 0);
     else {
