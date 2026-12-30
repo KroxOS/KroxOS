@@ -21,13 +21,14 @@ C passwd -d kanka >/dev/null; C passwd -l root >/dev/null
 C cp /etc/skel/.bash_profile /etc/skel/.bashrc /home/kanka/
 C fc-cache -f
 for f in htop python3.12; do a="$R/usr/share/applications/$f.desktop"; [ ! -f "$a" ] || grep -q '^NoDisplay=true' "$a" || echo 'NoDisplay=true' >> "$a"; done
-printf '[Default Applications]\ninode/directory=kanka-files.desktop\n' > "$R/etc/xdg/mimeapps.list"
+printf '[Default Applications]\ninode/directory=kanka-files.desktop\ntext/html=org.gnome.Epiphany.desktop\nx-scheme-handler/http=org.gnome.Epiphany.desktop\nx-scheme-handler/https=org.gnome.Epiphany.desktop\n' > "$R/etc/xdg/mimeapps.list"
 for u in apt-daily.timer apt-daily-upgrade.timer e2scrub_all.timer fstrim.timer dpkg-db-backup.timer NetworkManager-wait-online.service wpa_supplicant.service; do C systemctl disable "$u" >/dev/null 2>&1 || true; done
 C systemctl set-default multi-user.target >/dev/null 2>&1; C systemctl enable NetworkManager >/dev/null 2>&1; C systemctl mask NetworkManager-wait-online.service motd-news.timer >/dev/null 2>&1
 
 H="$R/home/kanka"; mkdir -p "$H"/{Downloads,Documents,Pictures,Apps/Notepad++}
 unzip -q -o "$D/npp.zip" -d "$H/Apps/Notepad++"
 mkdir -p "$R/usr/share/wine/mono"; [ -d "$R/usr/share/wine/mono/wine-mono-8.1.0" ] || tar -xf "$D/mono.tar.xz" -C "$R/usr/share/wine/mono"
+mkdir -p "$H/.config"; printf 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\nXDG_DOCUMENTS_DIR="$HOME/Documents"\nXDG_PICTURES_DIR="$HOME/Pictures"\nXDG_DESKTOP_DIR="$HOME"\n' > "$H/.config/user-dirs.dirs"
 C chown -R kanka:kanka /home/kanka
 # the C: drive is made here, so the first .exe does not wait for it
 U() { chroot "$R" /usr/sbin/runuser -u kanka -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/kanka LC_ALL=C.UTF-8 WINEDEBUG=-all "$@"; }

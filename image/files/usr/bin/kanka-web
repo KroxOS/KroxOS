@@ -1,0 +1,6 @@
+#!/bin/sh
+# The browser. Without a real graphics card (a virtual machine, safe graphics) it draws without OpenGL,
+# which is lighter there and avoids crashes of the software one.
+ls /dev/dri/renderD* >/dev/null 2>&1 || export GSK_RENDERER=cairo WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1
+export ADW_DEBUG_COLOR_SCHEME=prefer-dark
+exec epiphany "$@"

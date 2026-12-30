@@ -6,8 +6,21 @@ R=${1:?ROOT} D=${2:?DOWNLOADS} O=${3:?OUT}; here=$(dirname "$(readlink -f "$0")"
 mkdir -p "$I/live" "$I/boot/grub/fonts" "$I/boot/grub/i386-pc" "$I/EFI/BOOT"
 cp "$(ls "$R"/boot/vmlinuz-* | tail -1)" "$I/live/vmlinuz"; cp "$(ls "$R"/boot/initrd.img-* | tail -1)" "$I/live/initrd.img"; chmod 644 "$I"/live/*
 fw=(); for f in mellanox qcom qed netronome dpaa2 cxgb4 cxgb3 bnx2x liquidio ueagle-atm; do fw+=("usr/lib/firmware/$f"); done   # servers and phones
-mksquashfs "$R" "$I/live/filesystem.squashfs" -noappend -quiet -no-progress -comp zstd -Xcompression-level "${LEVEL:-19}" -b 512K -wildcards \
-    -e 'boot/vmlinuz*' 'boot/initrd*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/apt/lists/*' 'var/cache/apt/*' 'var/log/*' root/.cache etc/resolv.conf var/lib/dbus/machine-id "${fw[@]}"
+# The big part is packed once and kept; it is packed again only after 10-packages or 20-configure ran.
+base="$(dirname "$O")/base.squashfs"
+if [ ! -f "$base" ] || [ "$R/boot" -nt "$base" ] || [ "$R/var/lib/dpkg/status" -nt "$base" ]; then
+    echo "Packing the big part (only this time)"
+    mksquashfs "$R" "$base.new" -noappend -quiet -no-progress -comp zstd -Xcompression-level "${LEVEL:-9}" -b 512K -wildcards \
+        -e 'boot/vmlinuz*' 'boot/initrd*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/apt/lists/*' 'var/cache/apt/*' 'var/log/*' root/.cache etc/resolv.conf var/lib/dbus/machine-id "${fw[@]}"
+    mv "$base.new" "$base"
+fi
+ln "$base" "$I/live/filesystem.squashfs"
+# our own programs and settings lie on top of it, a few hundred KB
+L="$W/layer"; top=$(dirname "$here"); mkdir -p "$L"; make -C "$top" install DESTDIR="$L" >/dev/null
+cp -a --no-preserve=ownership "$here/files/." "$L/"; mkdir -p "$L/home/kanka"; cp "$L"/etc/skel/.bash* "$L/home/kanka/"
+chown -R 0:0 "$L"; chown -R 1000:1000 "$L/home/kanka"; chmod 750 "$L/home/kanka"; chmod 440 "$L/etc/sudoers.d/kanka"
+git -C "$top" describe --always --dirty > "$L/etc/kanka-build" 2>/dev/null || true
+mksquashfs "$L" "$I/live/kanka.squashfs" -noappend -quiet -no-progress -comp zstd
 sed "s/noresume/noresume ${EXTRA_OPTS:-}/" "$here/grub.cfg" > "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
 grub-mkfont -s 22 -o "$I/boot/grub/fonts/kanka.pf2" "$here/../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"
 cp /usr/share/grub/unicode.pf2 "$I/boot/grub/fonts/"

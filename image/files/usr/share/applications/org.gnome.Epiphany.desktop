@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Web
+Comment=Browse the internet
+Exec=kanka-web %U
+Icon=org.gnome.Epiphany
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
