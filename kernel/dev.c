@@ -68,8 +68,9 @@ enum { OB = 65536 }; Tty *tty0; static Tty *ptys[64];
 static void echo(Tty *, const char *, size_t); extern const Ops tty_ops;
 static Tty *tty_new(void) { Tty *t = kzalloc(sizeof *t); t->ref = 1; t->t = (Tio){ 0x500, 5, 0xbf, 0x8a3b, 0, { 3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22, 0 } }; wq_init(&t->rd); wq_init(&t->wr); t->ws[0] = 24; t->ws[1] = 80; return t; }
 static size_t out_room(Tty *t) { return t->pty ? OB - 1 - ((t->ow - t->or_) & (OB - 1)) : 1 << 30; }
-static void raw_out(Tty *t, const char *s, size_t n) { if (!t->pty) { con_write(s, n); extern bool ser_echo; if (ser_echo) ser(s, n); return; } while (n-- && out_room(t)) { t->ob[t->ow] = *s++; t->ow = (t->ow + 1) & (OB - 1); } wq_wake(&t->rd); }
-bool ser_echo = true;
+static Tty *ttys;
+static void raw_out(Tty *t, const char *s, size_t n) { if (t == ttys) { ser(s, n); return; } if (!t->pty) { con_write(s, n); extern bool ser_echo; if (ser_echo) ser(s, n); return; } while (n-- && out_room(t)) { t->ob[t->ow] = *s++; t->ow = (t->ow + 1) & (OB - 1); } wq_wake(&t->rd); }
+bool ser_echo;
 static void cooked(Tty *t, const char *s, size_t n) { if (!(t->t.o & 1) || !(t->t.o & 4)) { raw_out(t, s, n); return; } while (n) { size_t k = 0; while (k < n && s[k] != '\n') k++; if (k) raw_out(t, s, k); if (k < n) { raw_out(t, "\r\n", 2); k++; } s += k; n -= k; } }
 static void echo(Tty *t, const char *s, size_t n) { if (!(t->t.l & 8)) { if (n == 1 && *s == '\n' && t->t.l & 64) cooked(t, s, 1); return; } for (; n; n--, s++) { u8 c = (u8)*s; if (c < 32 && c != '\n' && c != '\t' && t->t.l & 512) { char b[2] = { '^', (char)(c + 64) }; cooked(t, b, 2); } else cooked(t, (char *)&c, 1); } }
 static void push(Tty *t, char c) { u32 n = (t->w + 1) % sizeof t->in; if (n != t->r) { t->in[t->w] = c; t->w = n; } }
@@ -117,7 +118,7 @@ static i64 tty_ioctl(File *f, u32 c, u64 a) {
     case 0x5413: return copy_out((void *)a, t->ws, 8); case 0x5414: { u16 w[4]; if (GET(w, a)) return -EFAULT; if (memcmp(w, t->ws, 8)) { memcpy(t->ws, w, 8); if (t->pgrp) sig_group(t->pgrp, SIGWINCH); } return 0; }
     case 0x541b: v = 0; if (has(t)) v = (i32)((t->w - t->r + sizeof t->in) % sizeof t->in); return PUT(a, v); case 0x5411: v = t->pty ? (i32)((t->ow - t->or_) & (OB - 1)) : 0; return PUT(a, v); case 0x5424: v = 0; return PUT(a, v); case 0x5423: return 0; default: return t->pty ? -ENOTTY : vt_ioctl(f, c, a); }
 }
-static i64 tty_open(File *f) { Tty *t = f->n->priv ? f->n->priv : tty0; if (t->hup) return -EIO; f->priv = t; t->ref++; t->stopped = false; if (!(f->flags & O_NOCTTY) && f->n->rdev != MKDEV(5, 1) && cur && cur->p->pid == cur->p->sid && !cur->p->tty && !t->sid) { cur->p->tty = t; t->sid = cur->p->sid; t->pgrp = cur->p->pgid; } return 0; }
+static i64 tty_open(File *f) { Tty *t = f->n->priv ? f->n->priv : f->n->rdev == MKDEV(4, 64) ? ttys : tty0; if (t->hup) return -EIO; f->priv = t; t->ref++; t->stopped = false; if (!(f->flags & O_NOCTTY) && f->n->rdev != MKDEV(5, 1) && cur && cur->p->pid == cur->p->sid && !cur->p->tty && !t->sid) { cur->p->tty = t; t->sid = cur->p->sid; t->pgrp = cur->p->pgid; } return 0; }
 static void tty_close(File *f) { Tty *t = f->priv; if (t->pty && t->ref == 2 && t->master_open) { t->stopped = true; wq_wake(&t->rd); } tty_free(t); }
 const Ops tty_ops = { tty_open, tty_close, tty_read, tty_write, tty_poll, tty_ioctl, NULL };
 static i64 cur_open(File *f) { if (!cur->p->tty) return -ENXIO; f->priv = cur->p->tty; cur->p->tty->ref++; return 0; } static const Ops curtty = { cur_open, tty_close, tty_read, tty_write, tty_poll, tty_ioctl, NULL };
@@ -130,7 +131,7 @@ static i64 ptm_write(File *f, const void *u, size_t n, u64 *pos) { (void)pos; Tt
 static int ptm_poll(File *f, PollCtx *c) { Tty *t = f->priv; poll_on(c, &t->rd); return (t->or_ != t->ow ? POLLIN | POLLRDNORM : 0) | POLLOUT | POLLWRNORM | (t->stopped ? POLLHUP : 0); }
 static i64 ptm_ioctl(File *f, u32 c, u64 a) { Tty *t = f->priv; i32 v; if (c == 0x80045430) { u32 i = (u32)t->idx; return PUT(a, i); } if (c == 0x40045431) return 0; if (c == 0x5420) { if (GET(v, a)) return -EFAULT; t->pkt = v; return 0; } if (c == 0x5441) { char b[24]; snprintf(b, sizeof b, "/dev/pts/%d", t->idx); File *s; i64 e = file_open(-100, b, (u32)a & ~(u32)O_CLOEXEC, 0, &s); if (e) return e; return fd_add(s, a & O_CLOEXEC, 0); } if (c == 0x541b) { v = (i32)((t->ow - t->or_) & (OB - 1)); return PUT(a, v); } return tty_ioctl(f, c, a); }
 static const Ops ptm_ops = { ptm_open, ptm_close, ptm_read, ptm_write, ptm_poll, ptm_ioctl, NULL };
-void tty_init(void) { tty0 = tty_new(); if (rows) { tty0->ws[0] = (u16)rows; tty0->ws[1] = (u16)cols; tty0->ws[2] = (u16)fb.w; tty0->ws[3] = (u16)fb.h; } }
+void tty_init(void) { tty0 = tty_new(); ttys = tty_new(); if (rows) { tty0->ws[0] = (u16)rows; tty0->ws[1] = (u16)cols; tty0->ws[2] = (u16)fb.w; tty0->ws[3] = (u16)fb.h; } }
 
 /* ---- simple devices ---- */
 u64 rnd(void);
@@ -167,6 +168,7 @@ static i64 in_ioctl(File *f, u32 c, u64 a) {
     Cli *k = f->priv; Idev *d = &idev[k->which]; u32 nr = c & 255, sz = c >> 16 & 0x3fff; u8 b[96]; memset(b, 0, sizeof b); if ((c >> 8 & 255) != 'E') return -EINVAL;
 #define SET(n) b[(n) / 8] |= (u8)(1 << (n) % 8)
     if (nr == 1) { u32 v = 0x10001; return PUT(a, v); } if (nr == 2) return copy_out((void *)a, d->id, 8); if (nr == 6) { size_t l = MIN(strlen(d->name) + 1, (size_t)sz); return copy_out((void *)a, d->name, l) ? -EFAULT : (i64)l; } if (nr == 7 || nr == 8) return -ENOENT; if (nr == 0x90 || nr == 0x91) return 0; if (nr == 0xa0) { i32 v; if (GET(v, a)) return -EFAULT; k->mono = v == 1; return 0; }
+    if (nr == 3) { i32 v[2] = { 250, 33 }; return c >> 30 == 1 ? 0 : PUT(a, v); }     /* repeat: X does its own */
     if (nr == 0x18) return copy_out((void *)a, d->key, MIN(sz, 96u)) ? -EFAULT : (i64)MIN(sz, 96u); if (nr == 9 || nr == 0x19 || nr == 0x1b) return copy_out((void *)a, b, MIN(sz, 96u)) ? -EFAULT : (i64)MIN(sz, 96u);
     if (nr >= 0x20 && nr < 0x40) { nr -= 0x20; if (!k->which) { if (nr == 0) { SET(0); SET(1); SET(4); SET(17); SET(20); } if (nr == 1) for (int i = 1; i < 128; i++) SET(i); if (nr == 17) { SET(0); SET(1); SET(2); } } else { if (nr == 0) { SET(0); SET(1); SET(2); if (d->abs) SET(3); } if (nr == 1) { SET(0x110); SET(0x111); SET(0x112); } if (nr == 2) { if (!d->abs) { SET(0); SET(1); } SET(8); } if (nr == 3 && d->abs) { SET(0); SET(1); } } return copy_out((void *)a, b, MIN(sz, 96u)) ? -EFAULT : (i64)MIN(sz, 96u); }
     if (nr >= 0x40 && nr < 0x80 && d->abs) { i32 v[6] = { 0, 0, 65535, 0, 0, 0 }; return copy_out((void *)a, v, 24); }
@@ -195,7 +197,7 @@ void kbd_irq(void) {
     if (ext) { ext = false; static const struct { u8 a; u8 b; } m[] = { { 0x1c, 96 }, { 0x1d, 97 }, { 0x35, 98 }, { 0x37, 99 }, { 0x38, 100 }, { 0x47, 102 }, { 0x48, 103 }, { 0x49, 104 }, { 0x4b, 105 }, { 0x4d, 106 }, { 0x4f, 107 }, { 0x50, 108 }, { 0x51, 109 }, { 0x52, 110 }, { 0x53, 111 }, { 0x5b, 125 }, { 0x5c, 126 }, { 0x5d, 127 }, { 0x20, 113 }, { 0x2e, 114 }, { 0x30, 115 } }; u16 r = 0; for (u32 i = 0; i < NEL(m); i++) if (m[i].a == k) r = m[i].b; if (!r) return; k = r; }
     if (k) key(k, down);
 }
-void serial_irq(void) { while (inb(0x3fd) & 1) { char c = (char)inb(0x3f8); if (c == 29) { extern void debug_dump(void); debug_dump(); continue; } if (tty0) tty_input(tty0, &c, 1); } }
+void serial_irq(void) { while (inb(0x3fd) & 1) { char c = (char)inb(0x3f8); if (c == 29) { extern void debug_dump(void); debug_dump(); continue; } if (ttys) tty_input(ttys, &c, 1); } }
 static bool ps2_wait(bool in) { for (int i = 0; i < 100000; i++) { u8 s = inb(0x64); if (in ? !(s & 2) : s & 1) return true; } return false; }
 static void aux(u8 v) { ps2_wait(true); outb(0x64, 0xd4); ps2_wait(true); outb(0x60, v); if (ps2_wait(false)) inb(0x60); }
 static u8 aux_get(void) { return ps2_wait(false) ? inb(0x60) : 0; }
@@ -215,7 +217,7 @@ void input_init(void) {
     idev[0].name = "Krox keyboard"; idev[1].name = vmabs ? "Krox pointer" : "Krox mouse"; idev[1].abs = vmabs; for (u16 i = 0; i < 2; i++) { li(&idev[i].cl); wq_init(&idev[i].wq); idev[i].id[0] = 0x11; idev[i].id[1] = 1; idev[i].id[2] = i + 1; char p[24]; snprintf(p, sizeof p, "/dev/input/event%d", i); mkdev(p, S_CHR | 0660, MKDEV(13, 64u + i), &in_ops)->arg = i; }
 }
 void dev_init(void) {
-    static const struct { const char *p; u32 m, r; const Ops *o; } l[] = { { "/dev/null", 0666, MKDEV(1, 3), &null_ops }, { "/dev/zero", 0666, MKDEV(1, 5), &zero_ops }, { "/dev/full", 0666, MKDEV(1, 7), &full_ops }, { "/dev/random", 0666, MKDEV(1, 8), &rand_ops }, { "/dev/urandom", 0666, MKDEV(1, 9), &rand_ops }, { "/dev/kmsg", 0644, MKDEV(1, 11), &kmsg_ops }, { "/dev/tty", 0666, MKDEV(5, 0), &curtty }, { "/dev/console", 0600, MKDEV(5, 1), &tty_ops }, { "/dev/ptmx", 0666, MKDEV(5, 2), &ptm_ops }, { "/dev/tty0", 0620, MKDEV(4, 0), &tty_ops }, { "/dev/tty1", 0620, MKDEV(4, 1), &tty_ops }, { "/dev/tty7", 0620, MKDEV(4, 7), &tty_ops } };
+    static const struct { const char *p; u32 m, r; const Ops *o; } l[] = { { "/dev/null", 0666, MKDEV(1, 3), &null_ops }, { "/dev/zero", 0666, MKDEV(1, 5), &zero_ops }, { "/dev/full", 0666, MKDEV(1, 7), &full_ops }, { "/dev/random", 0666, MKDEV(1, 8), &rand_ops }, { "/dev/urandom", 0666, MKDEV(1, 9), &rand_ops }, { "/dev/kmsg", 0644, MKDEV(1, 11), &kmsg_ops }, { "/dev/tty", 0666, MKDEV(5, 0), &curtty }, { "/dev/console", 0600, MKDEV(5, 1), &tty_ops }, { "/dev/ptmx", 0666, MKDEV(5, 2), &ptm_ops }, { "/dev/tty0", 0620, MKDEV(4, 0), &tty_ops }, { "/dev/tty1", 0620, MKDEV(4, 1), &tty_ops }, { "/dev/tty7", 0620, MKDEV(4, 7), &tty_ops }, { "/dev/ttyS0", 0620, MKDEV(4, 64), &tty_ops } };
     for (u32 i = 0; i < NEL(l); i++) mkdev(l[i].p, S_CHR | l[i].m, l[i].r, l[i].o);
     if (fb.phys) mkdev("/dev/fb0", S_CHR | 0660, MKDEV(29, 0), &fb_ops);
     mkpath("/dev/pts", S_DIR | 0755); mkpath("/dev/shm", S_DIR | 01777); mkpath("/tmp", S_DIR | 01777)->mode = S_DIR | 01777; mkpath("/run", S_DIR | 0755); static const char *ln[][2] = { { "/dev/fd", "/proc/self/fd" }, { "/dev/stdin", "/proc/self/fd/0" }, { "/dev/stdout", "/proc/self/fd/1" }, { "/dev/stderr", "/proc/self/fd/2" } }; for (int i = 0; i < 4; i++) { Node *n = mkpath(ln[i][0], S_LNK | 0777); n->link = kstrdup(ln[i][1]); n->size = strlen(n->link); }

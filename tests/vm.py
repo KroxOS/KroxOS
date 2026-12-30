@@ -1,13 +1,14 @@
 """Drives a KroxOS image in QEMU: serial shell, keys, mouse, pictures."""
 import json, os, re, socket, subprocess, time, sys
 class VM:
-    def __init__(s, iso, extra=(), uefi=False, mem=2048, tag='vm', usb=False):
+    def __init__(s, iso, extra=(), uefi=False, mem=2048, tag='vm', usb=False, fast=False):
         s.tag = tag; s.q = f'/tmp/{tag}.qmp'; s.s = f'/tmp/{tag}.ser'
         for f in (s.q, s.s):
             if os.path.exists(f): os.unlink(f)
+        nic = 'virtio-net-pci' if fast else 'e1000'
         a = ['qemu-system-x86_64', '-M', 'q35', '-cpu', 'max,smap=off', '-m', str(mem), '-smp', '2', '-accel', 'tcg,thread=multi', '-display', 'none', '-vga', 'std',
-             '-qmp', f'unix:{s.q},server,nowait', '-serial', f'unix:{s.s},server,nowait', '-usb', '-device', 'usb-tablet', '-nic', 'user,model=e1000', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=a', '-audiodev', 'none,id=a', *extra]
-        a += ['-drive', f'file={iso},format=raw,if=none,id=stick,readonly=on', '-device', 'usb-ehci', '-device', 'usb-storage,drive=stick,removable=on,bootindex=1'] if usb else ['-cdrom', iso, '-boot', 'd']
+             '-qmp', f'unix:{s.q},server,nowait', '-serial', f'unix:{s.s},server,nowait', '-usb', '-device', 'usb-tablet', '-nic', f'user,model={nic}', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=a', '-audiodev', 'none,id=a', *extra]
+        a += ['-drive', f'file={iso},format=raw,if=none,id=stick,readonly=on', '-device', 'usb-ehci', '-device', 'usb-storage,drive=stick,removable=on,bootindex=1'] if usb else (['-drive', f'file={iso},format=raw,if=none,id=os,readonly=on', '-device', 'virtio-blk,drive=os,bootindex=0'] if fast else ['-cdrom', iso, '-boot', 'd'])
         if uefi:    # Secure Boot on, with Microsoft's keys, as on a shop PC
             subprocess.run(['cp', '/usr/share/OVMF/OVMF_VARS_4M.ms.fd', f'/tmp/{tag}.vars'])
             a[a.index('q35')] = 'q35,smm=on'

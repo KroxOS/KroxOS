@@ -1,0 +1,7 @@
+#!/bin/sh
+# The first program on the Krox kernel: brings up the screen, then the desktop.
+export PATH=/usr/sbin:/usr/bin LANG=C.UTF-8 HOME=/root
+mkdir -p /tmp/.X11-unix /tmp/.ICE-unix /run/user/1000; chmod 1777 /tmp/.X11-unix /tmp/.ICE-unix; chown 1000:1000 /run/user/1000; chmod 700 /run/user/1000
+case " $(cat /proc/cmdline) " in *" serial "*) (while :; do setsid -w sh -c "exec bash -l </dev/ttyS0 >/dev/ttyS0 2>&1"; done) & ;; esac
+case " $(cat /proc/cmdline) " in *" text "*) ;; *) krox-x & ;; esac
+while :; do setsid -w sh -c 'exec bash -l </dev/tty1 >/dev/tty1 2>&1'; sleep 1; done

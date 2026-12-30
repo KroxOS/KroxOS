@@ -33,8 +33,10 @@ i64 do_select(int n, u64 ur, u64 uw, u64 ux, u64 dl) {
 /* ---- epoll ---- */
 typedef struct Ep Ep; typedef struct Epi { List l, fl; File *f; int fd; u32 ev, last; u64 data; Ep *ep; bool off; u64 seen; } Epi;
 struct Ep { List items; Wq wq; }; static List all_epi; static const Ops ep_ops;
-static int ep_scan(Ep *e, PollCtx *c, u8 *u, int max, i64 *err) { int k = 0; EACH(i, &e->items) { Epi *x = OF(i, Epi, l); if (x->off) continue; if (k >= max && !c) break; int m = poll_file(x->f, c); m &= (int)(x->ev | POLLERR | POLLHUP); if (x->ev & 1u << 31) { u32 nw = (u32)m & ~x->last; x->last = (u32)m; if (!nw && !(x->f->ops == &ep_ops)) { extern u64 activity(File *); u64 a = activity(x->f); if (a == x->seen || !m) continue; x->seen = a; } else { extern u64 activity(File *); x->seen = activity(x->f); } }
-        if (m && k < max) { if (u) { struct __attribute__((packed)) { u32 e; u64 d; } o = { (u32)m, x->data }; if (copy_out(u + k * 12, &o, 12)) { *err = -EFAULT; return k; } } if (x->ev & 1u << 30 && u) x->off = true; k++; ldel(&x->l); laddt(&e->items, &x->l); } } return k; }
+static int ep_scan(Ep *e, PollCtx *c, u8 *u, int max, i64 *err) { int k = 0; List hit; li(&hit); EACH(i, &e->items) { Epi *x = OF(i, Epi, l); if (x->off) continue; if (k >= max && !c) break; int m = poll_file(x->f, c); m &= (int)(x->ev | POLLERR | POLLHUP); if (x->ev & 1u << 31) { u32 nw = (u32)m & ~x->last; x->last = (u32)m; if (!nw && !(x->f->ops == &ep_ops)) { extern u64 activity(File *); u64 a = activity(x->f); if (a == x->seen || !m) continue; x->seen = a; } else { extern u64 activity(File *); x->seen = activity(x->f); } }
+        if (m && k < max) { if (u) { struct __attribute__((packed)) { u32 e; u64 d; } o = { (u32)m, x->data }; if (copy_out(u + k * 12, &o, 12)) { *err = -EFAULT; break; } } if (x->ev & 1u << 30 && u) x->off = true; k++; ldel(&x->l); laddt(&hit, &x->l); } }
+    while (!lempty(&hit)) { List *i = hit.n; ldel(i); laddt(&e->items, i); }     /* those that got their turn go to the end */
+    return k; }
 static int ep_poll(File *f, PollCtx *c) { Ep *e = f->priv; poll_on(c, &e->wq); int r = 0; EACH(i, &e->items) { Epi *x = OF(i, Epi, l); if (!x->off && poll_file(x->f, c) & (int)(x->ev | POLLERR | POLLHUP)) r = POLLIN | POLLRDNORM; } return r; }
 static void ep_close(File *f) { Ep *e = f->priv; EACH(i, &e->items) { Epi *x = OF(i, Epi, l); ldel(&x->l); ldel(&x->fl); kfree(x); } kfree(e); }
 static const Ops ep_ops = { .close = ep_close, .poll = ep_poll };

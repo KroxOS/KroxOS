@@ -19,13 +19,13 @@ static void run_timers(void) {
 }
 void schedule(void) {
     Thread *o = cur; if (o && o->state == T_RUN) enqueue(o, false);
-    List *q; for (;;) {
+    u64 ts = rdtsc(); List *q; for (;;) {
         q = !lempty(&qhi) ? &qhi : &qlo; if (!lempty(q)) break;
         /* nothing to do: wait for an interrupt */
         Thread *keep = cur; u64 a = rdtsc(); cur = NULL; __asm__ volatile("sti; hlt; cli"); cur = keep; idle_tsc += rdtsc() - a; run_timers();
     }
-    Thread *t = OF(q->n, Thread, run); ldel(&t->run); t->queued = false; t->slice = 2; if (t == o) return;
-    u64 ts = rdtsc(); if (o) { if (o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); } o->st += ts - o->t_in; } t->t_in = ts;
+    Thread *t = OF(q->n, Thread, run); ldel(&t->run); t->queued = false; t->slice = 2; if (t == o) { o->st += ts - o->t_in; o->t_in = rdtsc(); return; }
+    if (o) { if (o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); } o->st += ts - o->t_in; } t->t_in = rdtsc();
     stat_ctx++; cur = t; mm_use(t->p->mm); set_kstack((u64)t->kstack + KSTACK * PG); wrmsr(0xc0000100, t->fs); wrmsr(0xc0000102, t->gs); fpu_load(t); 
     switch_to(o ? &o->ksp : &idle_ksp, t->ksp); reap_corpse();
 }
@@ -58,7 +58,7 @@ int user_exit(Regs *r) {
 }
 int sys_c(Regs *r) {
     u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; cur->regs = r; cur->in_sys = true; cur->syscall = (int)r->rax; r->no = 256; r->err = r->rax;
-    i64 v = syscall(r); if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
+    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx; i64 v = syscall(r); if (trace_name[0] && !strcmp(cur->comm, trace_name)) { bool q = con_quiet; con_quiet = true; char nm[64] = ""; if (nr == 257 || nr == 262 || nr == 267) str_in(nm, (void *)a2, 63); else if (nr == 2 || nr == 4 || nr == 6 || nr == 89 || nr == 21 || nr == 59) str_in(nm, (void *)a1, 63); kprintf("[%d] %lu(%lx, %lx, %lx) %s = %ld\n", cur->tid, nr, a1, a2, a3, nm, v); con_quiet = q; } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
     return r->no != 256 || r->cs != 0x2b;
 }
 

@@ -1,0 +1,9 @@
+#!/bin/sh
+# The X server on the plain screen of the Krox kernel, and the desktop as the user krox.
+Xorg=/usr/lib/xorg/Xorg; n=0
+while [ $n -lt 3 ]; do
+    $Xorg :0 vt1 -config /etc/X11/krox-kernel.conf -noreset -nolisten tcp -ac -background none -logfile /tmp/Xorg.log >/tmp/Xorg.out 2>&1 &
+    x=$!; i=0; while [ ! -S /tmp/.X11-unix/X0 ] && [ $i -lt 300 ] && kill -0 $x 2>/dev/null; do sleep 0.05; i=$((i+1)); done
+    DISPLAY=:0 setpriv --reuid 1000 --regid 1000 --clear-groups env HOME=/home/krox USER=krox LOGNAME=krox SHELL=/bin/bash XDG_RUNTIME_DIR=/run/user/1000 krox-desk >/tmp/desk.log 2>&1 &
+    wait $x; echo "Xorg ended: $?" >>/tmp/Xorg.out; n=$((n+1))
+done

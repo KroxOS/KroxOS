@@ -75,7 +75,7 @@ void kmain(u32 mb) {
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init();
     kprintf("\033[1;31mKrox\033[0m kernel 0.2, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init(); fs_init(img, len); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init();
-    char init[128] = "/sbin/init"; opt("init=", init, sizeof init);
+    char init[128] = "/sbin/init"; opt("init=", init, sizeof init); opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);
     extern void start_init(Thread *, const char *); start_init(t, init); idle_loop();

@@ -75,7 +75,7 @@ typedef struct { int ref; struct File **f; u8 *cloexec; int n; } Fdt;
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
-typedef struct Proc {
+typedef struct Proc { bool keep, caps;
     int pid, ppid, pgid, sid; struct Proc *parent; List kids, sib, all, threads; int nthreads; Mm *mm; Fdt *fd; Fs *fs; Sighand *sh; Pending pend;
     u32 uid, gid, euid, egid, suid, sgid; int code; bool zombie, stopped, stop_told, cont_told, dead_group, dumpable; struct Tty *tty; Wq wait; char comm[16]; char *exe; u64 ut, st, cut, cst, start; int exitsig; u64 rl[16][2]; List timers; u64 alarm, alarm_iv; int nice, oom; int refs; bool execed; int pdeath;
     struct Node *procdir;
@@ -137,3 +137,6 @@ void power_off(void) __attribute__((noreturn)); void power_reset(void) __attribu
 
 enum { EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EACCES = 13, EFAULT = 14, ENOTBLK = 15, EBUSY = 16, EEXIST = 17, EXDEV = 18, ENODEV = 19, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ENFILE = 23, EMFILE = 24, ENOTTY = 25, EFBIG = 27, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EMLINK = 31, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ENOSYS = 38, ENOTEMPTY = 39, ELOOP = 40, ENODATA = 61, EOVERFLOW = 75, ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, EPROTOTYPE = 91, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, ENETUNREACH = 101, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107, ETIMEDOUT = 110, ECONNREFUSED = 111, EALREADY = 114, EINPROGRESS = 115, ERESTART = 512 };
 #endif
+
+#define PRIV(p) (!(p)->euid || (p)->caps)
+extern char trace_name[16];
