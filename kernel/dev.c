@@ -102,7 +102,7 @@ static i64 tty_write(File *f, const void *u, size_t n, u64 *pos) {
     (void)pos; Tty *t = f->priv; char b[1024]; size_t d = 0; while (d < n) { if (t->hup) return -EIO; size_t k = MIN(n - d, sizeof b); if (t->pty && out_room(t) < 2 * k + 8) { if (f->flags & O_NONBLOCK) return d ? (i64)d : -EAGAIN; if (wq_sleep(&t->wr, 0, true) == -EINTR) return d ? (i64)d : -ERESTART; continue; } if (copy_in(b, (const char *)u + d, k)) return -EFAULT; cooked(t, b, k); d += k; } return (i64)d;
 }
 static int tty_poll(File *f, PollCtx *c) { Tty *t = f->priv; poll_on(c, &t->rd); poll_on(c, &t->wr); return (has(t) ? POLLIN | POLLRDNORM : 0) | (out_room(t) > 2100 ? POLLOUT | POLLWRNORM : 0) | (t->hup ? POLLHUP | POLLIN : 0); }
-static void tty_free(Tty *t) { if (--t->ref) return; if (t->pty) { EACH(i, &procs) { Proc *q = OF(i, Proc, all); if (q->tty == t) q->tty = NULL; } ptys[t->idx] = NULL; if (t->node && t->node->dent) dir_del(t->node->dent); if (t->node) node_put(t->node); kfree(t->ob); kfree(t); } }
+static void tty_free(Tty *t) { if (--t->ref) return; if (t->pty) { EACH(i, &procs) { Proc *q = OF(i, Proc, all); if (q->tty == t) q->tty = NULL; } ptys[t->idx] = NULL; if (t->node && t->node->dent) dir_del(t->node->dent); if (t->node) node_put(t->node); kfree(t->ob); wq_free(&t->rd); wq_free(&t->wr); kfree(t); } }
 static i64 vt_ioctl(File *f, u32 c, u64 a) {
     (void)f; static u32 kbmode = 1; i32 v; switch (c) {
     case 0x4b3a: { bool g = a == 1; if (graphics && !g) { graphics = false; redraw(); } graphics = g; extern void kbd_mode(bool); return 0; }     /* KDSETMODE */

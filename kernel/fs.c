@@ -6,7 +6,7 @@ static Ts wall(void) { return ns_ts(boot_real + now_ns()); }
 Node *node_new(u32 mode) { Node *n = kzalloc(sizeof *n); n->ref = 1; n->mode = mode; n->nlink = 1; n->ino = next_ino++; n->at = n->mt = n->ct = wall(); li(&n->kids); wq_init(&n->wq); if ((mode & S_FMT) == S_DIR) n->nlink = 2; return n; }
 static void drop_pages(Node *n) { for (u64 i = 0; i < n->npages; i++) if (n->pages[i]) pput(n->pages[i]); kfree(n->pages); n->pages = NULL; n->npages = 0; }
 void unix_node_gone(Node *);
-void node_put(Node *n) { if (--n->ref > 0) return; if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); kfree(n); }
+void node_put(Node *n) { if (--n->ref > 0) return; if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); wq_free(&n->wq); kfree(n); }
 static u32 dh(Node *d, u32 h) { return (h ^ (u32)(d->ino * 2654435761u)) & 16383; }
 static Dent *dent(Node *d, const char *s, size_t n) { u32 h = hash_str(s, n); for (Dent *e = dhash[dh(d, h)]; e; e = e->hnext) if (e->dir == d && e->h == h && !strncmp(e->name, s, n) && !e->name[n]) return e; return NULL; }
 Node *dir_find(Node *d, const char *s, size_t n) { Dent *e = dent(d, s, n); if (e) return node_get(e->n); return d->lookup ? d->lookup(d, s, n) : NULL; }

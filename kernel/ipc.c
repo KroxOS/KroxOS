@@ -1,8 +1,8 @@
 /* How programs talk and wait: pipes, sockets inside the machine, event files, epoll, futex. */
 #include "k.h"
 int poll_sleep(u64 deadline);
-void poll_on(PollCtx *c, Wq *q) { if (!c) return; if (c->n == c->cap) { int n = c->cap ? c->cap * 2 : 32; Went *e = kmalloc((size_t)n * sizeof *e); /* entries are linked: move them by hand */
-        for (int i = 0; i < c->n; i++) { e[i] = c->e[i]; e[i].l.n->p = &e[i].l; e[i].l.p->n = &e[i].l; } kfree(c->e); c->e = e; c->cap = n; } Went *w = &c->e[c->n++]; w->t = cur; w->hit = &c->hit; laddt(&q->l, &w->l); }
+void poll_on(PollCtx *c, Wq *q) { if (!c) return; if (c->n == c->cap) { int n = c->cap ? c->cap * 2 : c->ep ? 2 : 32; Went *e = kmalloc((size_t)n * sizeof *e); /* entries are linked: move them by hand */
+        for (int i = 0; i < c->n; i++) { e[i] = c->e[i]; e[i].l.n->p = &e[i].l; e[i].l.p->n = &e[i].l; } kfree(c->e); c->e = e; c->cap = n; } Went *w = &c->e[c->n++]; w->t = cur; w->hit = &c->hit; w->ep = c->ep; laddt(&q->l, &w->l); }
 static void poll_off(PollCtx *c) { for (int i = 0; i < c->n; i++) ldel(&c->e[i].l); c->n = 0; }
 static void poll_end(PollCtx *c) { poll_off(c); kfree(c->e); c->e = NULL; }
 int poll_file(File *f, PollCtx *c) { if (!f->ops || !f->ops->poll) return POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM; return f->ops->poll(f, c); }
@@ -30,27 +30,42 @@ i64 do_select(int n, u64 ur, u64 uw, u64 ux, u64 dl) {
     poll_end(&c); if (r >= 0) for (int k = 0; k < 3; k++) if (u[k] && copy_out((void *)u[k], out[k], by)) return -EFAULT;
     return r;
 }
-/* ---- epoll ---- */
-typedef struct Ep Ep; typedef struct Epi { List l, fl; File *f; int fd; u32 ev, last; u64 data; Ep *ep; bool off; u64 seen; } Epi;
-struct Ep { List items; Wq wq; }; static List all_epi; static const Ops ep_ops;
-static int ep_scan(Ep *e, PollCtx *c, u8 *u, int max, i64 *err) { int k = 0; List hit; li(&hit); EACH(i, &e->items) { Epi *x = OF(i, Epi, l); if (x->off) continue; if (k >= max && !c) break; int m = poll_file(x->f, c); m &= (int)(x->ev | POLLERR | POLLHUP); if (x->ev & 1u << 31) { u32 nw = (u32)m & ~x->last; x->last = (u32)m; if (!nw && !(x->f->ops == &ep_ops)) { extern u64 activity(File *); u64 a = activity(x->f); if (a == x->seen || !m) continue; x->seen = a; } else { extern u64 activity(File *); x->seen = activity(x->f); } }
-        if (m && k < max) { if (u) { struct __attribute__((packed)) { u32 e; u64 d; } o = { (u32)m, x->data }; if (copy_out(u + k * 12, &o, 12)) { *err = -EFAULT; break; } } if (x->ev & 1u << 30 && u) x->off = true; k++; ldel(&x->l); laddt(&hit, &x->l); } }
-    while (!lempty(&hit)) { List *i = hit.n; ldel(i); laddt(&e->items, i); }     /* those that got their turn go to the end */
-    return k; }
-static int ep_poll(File *f, PollCtx *c) { Ep *e = f->priv; poll_on(c, &e->wq); int r = 0; EACH(i, &e->items) { Epi *x = OF(i, Epi, l); if (!x->off && poll_file(x->f, c) & (int)(x->ev | POLLERR | POLLHUP)) r = POLLIN | POLLRDNORM; } return r; }
-static void ep_close(File *f) { Ep *e = f->priv; EACH(i, &e->items) { Epi *x = OF(i, Epi, l); ldel(&x->l); ldel(&x->fl); kfree(x); } kfree(e); }
+/* ---- epoll ----
+ * Each watched file is in one of two states. Ready: on the short list that epoll_wait looks at. Armed: linked to the
+ * queues of the file, whose next wake puts it on that list. So waiting costs as much as there is news, not files. */
+typedef struct Ep Ep; typedef struct Epi { List l, fl, rl; File *f; int fd; u32 ev; u64 data; Ep *ep; bool ready; PollCtx c; } Epi;
+struct Ep { List items, ready; Wq wq; }; static List all_epi; static const Ops ep_ops;
+void ep_hit(Epi *x) { if (x->ready) return; x->ready = true; laddt(&x->ep->ready, &x->rl); wq_wake(&x->ep->wq); }
+static void ep_calm(Epi *x) { if (x->ready) { x->ready = false; ldel(&x->rl); } }
+static int ep_look(Epi *x, bool take) { /* what the file has now; armed again when that is nothing */
+    u32 want = x->ev | POLLERR | POLLHUP; poll_off(&x->c); int m;
+    if (!(x->ev & 1u << 31)) { m = poll_file(x->f, NULL) & (int)want; if (m) return m; ep_calm(x); x->c.ep = x; return poll_file(x->f, &x->c) & (int)want; }
+    if (!take) return poll_file(x->f, NULL) & (int)want;
+    ep_calm(x); x->c.ep = x; return poll_file(x->f, &x->c) & (int)want;                                                /* edges: told once for each wake */
+}
+static int ep_scan(Ep *e, u8 *u, int max, i64 *err) {
+    int k = 0; List hit; li(&hit);
+    while (k < max && !lempty(&e->ready)) { Epi *x = OF(e->ready.n, Epi, rl); int m = ep_look(x, true); if (!m) { ep_calm(x); continue; }
+        struct __attribute__((packed)) { u32 e; u64 d; } o = { (u32)m, x->data }; if (copy_out(u + k * 12, &o, 12)) { *err = -EFAULT; break; } k++;
+        if (x->ev & 1u << 30) { ep_calm(x); poll_off(&x->c); } else if (x->ready) { ldel(&x->rl); laddt(&hit, &x->rl); } }
+    while (!lempty(&hit)) { List *i = hit.n; ldel(i); laddt(&e->ready, i); }     /* those that had their turn go to the end */
+    return k;
+}
+static int ep_poll(File *f, PollCtx *c) { Ep *e = f->priv; poll_on(c, &e->wq); int r = 0; EACH(i, &e->ready) { Epi *x = OF(i, Epi, rl); if (ep_look(x, false)) r = POLLIN | POLLRDNORM; } return r; }
+static void epi_free(Epi *x) { ep_calm(x); poll_end(&x->c); ldel(&x->l); ldel(&x->fl); kfree(x); }
+static void ep_close(File *f) { Ep *e = f->priv; EACH(i, &e->items) epi_free(OF(i, Epi, l)); wq_free(&e->wq); kfree(e); }
 static const Ops ep_ops = { .close = ep_close, .poll = ep_poll };
-void epoll_forget(File *f) { if (!all_epi.n) return; EACH(i, &all_epi) { Epi *x = OF(i, Epi, fl); if (x->f == f) { ldel(&x->l); ldel(&x->fl); kfree(x); } } }
-i64 ep_create(int fl) { Ep *e = kzalloc(sizeof *e); li(&e->items); wq_init(&e->wq); File *f = file_new(&ep_ops, e, O_RDWR); int r = fd_add(f, fl & O_CLOEXEC, 0); if (r < 0) file_put(f); return r; }
+void epoll_forget(File *f) { if (!f->watched) return; EACH(i, &all_epi) { Epi *x = OF(i, Epi, fl); if (x->f == f) epi_free(x); } }
+i64 ep_create(int fl) { Ep *e = kzalloc(sizeof *e); li(&e->items); li(&e->ready); wq_init(&e->wq); File *f = file_new(&ep_ops, e, O_RDWR); int r = fd_add(f, fl & O_CLOEXEC, 0); if (r < 0) file_put(f); return r; }
 i64 ep_ctl(int efd, int op, int fd, u64 uev) {
     File *g = fd_file(efd), *f = fd_file(fd); if (!g || !f) return -EBADF; if (g->ops != &ep_ops || f == g) return -EINVAL; if (!f->ops || !f->ops->poll) return -EPERM; Ep *e = g->priv; struct __attribute__((packed)) { u32 e; u64 d; } v = { 0 }; if (op != 2 && GET(v, uev)) return -EFAULT;
-    Epi *x = NULL; EACH(i, &e->items) { Epi *y = OF(i, Epi, l); if (y->f == f && y->fd == fd) x = y; } if (op == 1) { if (x) return -EEXIST; x = kzalloc(sizeof *x); x->f = f; x->fd = fd; x->ep = e; laddt(&e->items, &x->l); laddt(&all_epi, &x->fl); } else if (!x) return -ENOENT;
-    if (op == 2) { ldel(&x->l); ldel(&x->fl); kfree(x); return 0; } x->ev = v.e; x->data = v.d; x->off = false; x->last = 0; x->seen = ~0ul; wq_wake(&e->wq); return 0;
+    Epi *x = NULL; EACH(i, &e->items) { Epi *y = OF(i, Epi, l); if (y->f == f && y->fd == fd) x = y; } if (op == 1) { if (x) return -EEXIST; x = kzalloc(sizeof *x); x->f = f; x->fd = fd; x->ep = e; f->watched = true; laddt(&e->items, &x->l); laddt(&all_epi, &x->fl); } else if (!x) return -ENOENT;
+    if (op == 2) { epi_free(x); return 0; } x->ev = v.e; x->data = v.d; poll_off(&x->c); ep_hit(x); return 0;
 }
 i64 ep_wait(int efd, u64 u, int max, u64 dl) {
-    File *g = fd_file(efd); if (!g) return -EBADF; if (g->ops != &ep_ops || max < 1) return -EINVAL; if (!user_ok((void *)u, (size_t)max * 12)) return -EFAULT; Ep *e = g->priv; i64 err = 0; int k = ep_scan(e, NULL, (u8 *)u, max, &err); if (err || k || dl == 1) return err ? err : k;
-    file_get(g); PollCtx c = { 0 }; i64 r; for (;;) { poll_off(&c); c.hit = false; poll_on(&c, &e->wq); k = ep_scan(e, &c, (u8 *)u, max, &err); if (err || k) { r = err ? err : k; break; } int z = poll_wait(&c, dl); if (z == -EINTR) { r = -EINTR; break; } if (z == -ETIMEDOUT) { r = 0; break; } }
-    poll_end(&c); file_put(g); return r;
+    File *g = fd_file(efd); if (!g) return -EBADF; if (g->ops != &ep_ops || max < 1) return -EINVAL; if (!user_ok((void *)u, (size_t)max * 12)) return -EFAULT; Ep *e = g->priv; i64 err = 0, r;
+    file_get(g); for (;;) { int k = ep_scan(e, (u8 *)u, max, &err); if (err || k || dl == 1) { r = err ? err : k; break; } int z = wq_sleep(&e->wq, dl, true); if (z == -EINTR) { r = -EINTR; break; } if (z == -ETIMEDOUT) { k = ep_scan(e, (u8 *)u, max, &err); r = err ? err : k; break; } }
+    file_put(g); return r;
 }
 
 /* ---- pipes ---- */
@@ -63,7 +78,7 @@ static i64 pp_write(File *f, const void *u, size_t n, u64 *pos) {
     return (i64)d;
 }
 static int pp_poll(File *f, PollCtx *c) { Pipe *p = f->priv; poll_on(c, &p->wq); int r = 0; if ((f->flags & O_ACC) != O_WRONLY) r |= (p->n ? POLLIN | POLLRDNORM : 0) | (!p->wr ? POLLHUP : 0); if (f->flags & O_ACC) r |= (PIPE - p->n >= PG ? POLLOUT | POLLWRNORM : 0) | (!p->rd ? POLLERR : 0); return r; }
-static void pipe_free(Pipe *p) { if (p->b) for (u32 i = 0; i < PIPE / PG; i++) pput(V2P(p->b) + i * PG); kfree(p); }
+static void pipe_free(Pipe *p) { if (p->b) for (u32 i = 0; i < PIPE / PG; i++) pput(V2P(p->b) + i * PG); wq_free(&p->wq), kfree(p); }
 static void pp_close(File *f) { Pipe *p = f->priv; u32 a = f->flags & O_ACC; if (a != O_WRONLY) p->rd--; if (a) p->wr--; wq_wake(&p->wq); if (!p->rd && !p->wr && !p->ref) pipe_free(p); }
 static i64 pp_ioctl(File *f, u32 c, u64 a) { Pipe *p = f->priv; if (c == 0x541b) { i32 v = (i32)p->n; return PUT(a, v); } return -ENOTTY; }
 static const Ops pipe_ops = { NULL, pp_close, pp_read, pp_write, pp_poll, pp_ioctl, NULL };
@@ -76,7 +91,7 @@ typedef struct Sock { int type, ref; List q; u32 qlen; struct Sock *peer; Wq wq;
 static List socks; enum { SOCKBUF = 262144 };
 static Sock *sk_new(int type) { Sock *s = kzalloc(sizeof *s); s->type = type; s->ref = 1; li(&s->q); li(&s->pend); li(&s->pl); wq_init(&s->wq); laddt(&socks, &s->all); s->cred[0] = cur->p->pid; s->cred[1] = (i32)cur->p->euid; s->cred[2] = (i32)cur->p->egid; return s; }
 static void msg_free(Msg *m) { for (u32 i = 0; i < m->nf; i++) file_put(m->f[i]); kfree(m->name); kfree(m); }
-static void sk_put(Sock *s) { if (--s->ref) return; EACH(i, &s->q) { Msg *m = OF(i, Msg, l); ldel(&m->l); msg_free(m); } ldel(&s->all); if (s->node) { s->node->priv = NULL; node_put(s->node); } kfree(s->name); kfree(s); }
+static void sk_put(Sock *s) { if (--s->ref) return; EACH(i, &s->q) { Msg *m = OF(i, Msg, l); ldel(&m->l); msg_free(m); } ldel(&s->all); if (s->node) { s->node->priv = NULL; node_put(s->node); } kfree(s->name); wq_free(&s->wq), kfree(s); }
 void unix_node_gone(Node *n) { if ((n->mode & S_FMT) == S_FIFO && n->priv) { Pipe *p = n->priv; p->ref = 0; if (!p->rd && !p->wr) pipe_free(p); } }
 static void sk_close(File *f) { Sock *s = f->priv; s->closed = true; EACH(i, &s->pend) { Sock *c = OF(i, Sock, pl); ldel(&c->pl); if (c->peer) { c->peer->err = ECONNRESET; c->peer->peer = NULL; wq_wake(&c->peer->wq); sk_put(c); c->peer = NULL; } sk_put(c); } if (s->peer) { Sock *p = s->peer; s->peer = NULL; p->act++; wq_wake(&p->wq); if (p->peer == s) { p->peer = NULL; sk_put(s); } sk_put(p); } if (s->dst) { sk_put(s->dst); s->dst = NULL; } wq_wake(&s->wq); sk_put(s); }
 static bool gone(Sock *s) { return s->type != 2 && !s->peer; }
@@ -163,27 +178,26 @@ i64 sys_sock(int nr, u64 a, u64 b, u64 c, u64 d, u64 x, u64 y) {
 typedef struct { u64 v; bool sem; Wq wq; u64 act; } Efd;
 static i64 ef_rd(File *f, void *u, size_t n, u64 *p) { (void)p; Efd *e = f->priv; if (n < 8) return -EINVAL; while (!e->v) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&e->wq, 0, true) == -EINTR) return -ERESTART; } u64 v = e->sem ? 1 : e->v; e->v -= v; e->act++; wq_wake(&e->wq); return PUT(u, v) ? -EFAULT : 8; }
 static i64 ef_wr(File *f, const void *u, size_t n, u64 *p) { (void)p; Efd *e = f->priv; u64 v; if (n < 8 || GET(v, u)) return -EINVAL; if (v == ~0ul) return -EINVAL; while (e->v + v < v || e->v + v == ~0ul) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&e->wq, 0, true) == -EINTR) return -ERESTART; } e->v += v; e->act++; wq_wake(&e->wq); return 8; }
-static int ef_poll(File *f, PollCtx *c) { Efd *e = f->priv; poll_on(c, &e->wq); return (e->v ? POLLIN | POLLRDNORM : 0) | POLLOUT | POLLWRNORM; } static void ef_close(File *f) { kfree(f->priv); }
+static int ef_poll(File *f, PollCtx *c) { Efd *e = f->priv; poll_on(c, &e->wq); return (e->v ? POLLIN | POLLRDNORM : 0) | POLLOUT | POLLWRNORM; } static void ef_close(File *f) { wq_free(&((Efd *)f->priv)->wq); kfree(f->priv); }
 static const Ops ef_ops = { .close = ef_close, .read = ef_rd, .write = ef_wr, .poll = ef_poll };
 static int anon(const Ops *o, void *p, int fl) { File *f = file_new(o, p, O_RDWR | (u32)(fl & O_NONBLOCK)); int r = fd_add(f, fl & O_CLOEXEC, 0); if (r < 0) file_put(f); return r; }
 i64 do_eventfd(u32 v, int fl) { Efd *e = kzalloc(sizeof *e); e->v = v; e->sem = fl & 1; wq_init(&e->wq); return anon(&ef_ops, e, fl); }
 typedef struct { u64 at, iv, act; Wq wq; List l; int clk; u64 ticks; } Tfd; static List tfds;
 static i64 tf_rd(File *f, void *u, size_t n, u64 *p) { (void)p; Tfd *t = f->priv; if (n < 8) return -EINVAL; while (!t->ticks) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&t->wq, 0, true) == -EINTR) return -ERESTART; } u64 v = t->ticks; t->ticks = 0; return PUT(u, v) ? -EFAULT : 8; }
-static int tf_poll(File *f, PollCtx *c) { Tfd *t = f->priv; poll_on(c, &t->wq); return t->ticks ? POLLIN | POLLRDNORM : 0; } static void tf_close(File *f) { Tfd *t = f->priv; ldel(&t->l); kfree(t); } static const Ops tf_ops = { .close = tf_close, .read = tf_rd, .poll = tf_poll };
+static int tf_poll(File *f, PollCtx *c) { Tfd *t = f->priv; poll_on(c, &t->wq); return t->ticks ? POLLIN | POLLRDNORM : 0; } static void tf_close(File *f) { Tfd *t = f->priv; ldel(&t->l); wq_free(&t->wq); kfree(t); } static const Ops tf_ops = { .close = tf_close, .read = tf_rd, .poll = tf_poll };
 i64 do_timerfd(int clk, int fl) { Tfd *t = kzalloc(sizeof *t); t->clk = clk; wq_init(&t->wq); laddt(&tfds, &t->l); return anon(&tf_ops, t, fl); }
 i64 do_timerfd_set(int fd, int fl, u64 nw, u64 old) { File *f = fd_file(fd); if (!f || f->ops != &tf_ops) return f ? -EINVAL : -EBADF; Tfd *t = f->priv; u64 n = now_ns(); Ts v[2]; if (old) { v[0] = ns_ts(t->iv); v[1] = ns_ts(t->at ? t->at > n ? t->at - n : 1 : 0); if (PUT(old, v)) return -EFAULT; } if (!nw) return 0; if (GET(v, nw)) return -EFAULT; u64 a = ts_ns(v[1]); t->iv = ts_ns(v[0]); t->ticks = 0; t->at = !a ? 0 : fl & 1 ? (t->clk == 0 ? (a > boot_real ? a - boot_real : 1) : a) : n + a; return 0; }
 typedef struct { u64 mask; Wq wq; Proc *p; List l; } Sfd; static List sfds; void sigfd_kick(Proc *p) { if (!sfds.n) return; EACH(i, &sfds) { Sfd *s = OF(i, Sfd, l); if (s->p == p) wq_wake(&s->wq); } }
 static i64 sf_rd(File *f, void *u, size_t n, u64 *p) { (void)p; Sfd *s = f->priv; if (n < 128) return -EINVAL; for (;;) { u64 w = (cur->pend.pend | cur->p->pend.pend) & s->mask; if (w) { int g = __builtin_ctzl(w) + 1; Siginfo si; if (!sig_take(&cur->pend, g, &si)) sig_take(&cur->p->pend, g, &si); u32 o[32] = { (u32)g, 0, (u32)si.code, (u32)si.k.pid, (u32)si.k.uid }; o[10] = (u32)si.k.status; return copy_out(u, o, 128) ? -EFAULT : 128; } if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&s->wq, 0, true) == -EINTR) return -ERESTART; } }
-static int sf_poll(File *f, PollCtx *c) { Sfd *s = f->priv; poll_on(c, &s->wq); return (cur->pend.pend | cur->p->pend.pend) & s->mask ? POLLIN | POLLRDNORM : 0; } static void sf_close(File *f) { Sfd *s = f->priv; ldel(&s->l); kfree(s); } static const Ops sf_ops = { .close = sf_close, .read = sf_rd, .poll = sf_poll };
+static int sf_poll(File *f, PollCtx *c) { Sfd *s = f->priv; poll_on(c, &s->wq); return (cur->pend.pend | cur->p->pend.pend) & s->mask ? POLLIN | POLLRDNORM : 0; } static void sf_close(File *f) { Sfd *s = f->priv; ldel(&s->l); wq_free(&s->wq); kfree(s); } static const Ops sf_ops = { .close = sf_close, .read = sf_rd, .poll = sf_poll };
 i64 do_signalfd(int fd, u64 um, int fl) { u64 m; if (GET(m, um)) return -EFAULT; if (fd >= 0) { File *f = fd_file(fd); if (!f || f->ops != &sf_ops) return -EINVAL; ((Sfd *)f->priv)->mask = m; return fd; } Sfd *s = kzalloc(sizeof *s); s->mask = m; s->p = cur->p; wq_init(&s->wq); laddt(&sfds, &s->l); return anon(&sf_ops, s, fl); }
 typedef struct { int wd; u32 mask; Node *n; } Iw; typedef struct { Iw w[128]; int nw, next; u8 b[8192]; u32 r, len; Wq wq; List l; } Ino; static List inos;
 static i64 in_rd(File *f, void *u, size_t n, u64 *p) { (void)p; Ino *i = f->priv; while (!i->len) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&i->wq, 0, true) == -EINTR) return -ERESTART; } size_t d = 0; while (i->len) { u32 l = 16 + *(u32 *)(i->b + i->r + 12); if (d + l > n) break; if (copy_out((u8 *)u + d, i->b + i->r, l)) return -EFAULT; d += l; i->r += l; i->len -= l; } if (!i->len) i->r = 0; return d ? (i64)d : -EINVAL; }
-static int ino_poll(File *f, PollCtx *c) { Ino *i = f->priv; poll_on(c, &i->wq); return i->len ? POLLIN | POLLRDNORM : 0; } static void ino_close(File *f) { Ino *i = f->priv; for (int k = 0; k < i->nw; k++) node_put(i->w[k].n); ldel(&i->l); kfree(i); } static i64 ino_ioctl(File *f, u32 c, u64 a) { Ino *i = f->priv; if (c == 0x541b) { i32 v = (i32)i->len; return PUT(a, v); } return -ENOTTY; } static const Ops ino_ops = { .close = ino_close, .read = in_rd, .poll = ino_poll, .ioctl = ino_ioctl };
+static int ino_poll(File *f, PollCtx *c) { Ino *i = f->priv; poll_on(c, &i->wq); return i->len ? POLLIN | POLLRDNORM : 0; } static void ino_close(File *f) { Ino *i = f->priv; for (int k = 0; k < i->nw; k++) node_put(i->w[k].n); ldel(&i->l); wq_free(&i->wq); kfree(i); } static i64 ino_ioctl(File *f, u32 c, u64 a) { Ino *i = f->priv; if (c == 0x541b) { i32 v = (i32)i->len; return PUT(a, v); } return -ENOTTY; } static const Ops ino_ops = { .close = ino_close, .read = in_rd, .poll = ino_poll, .ioctl = ino_ioctl };
 void inotify_kick(Node *n, u32 mask, const char *name) { if (!inos.n) return; EACH(q, &inos) { Ino *i = OF(q, Ino, l); for (int k = 0; k < i->nw; k++) if (i->w[k].n == n && i->w[k].mask & mask) { u32 nl = name ? (u32)UP(strlen(name) + 1, 16) : 0, at = i->r + i->len; if (at + 16 + nl > sizeof i->b) { memmove(i->b, i->b + i->r, i->len); i->r = 0; at = i->len; if (at + 16 + nl > sizeof i->b) continue; } u32 h[4] = { (u32)i->w[k].wd, mask, 0, nl }; memcpy(i->b + at, h, 16); memset(i->b + at + 16, 0, nl); if (name) memcpy(i->b + at + 16, name, strlen(name)); i->len += 16 + nl; wq_wake(&i->wq); } } }
 i64 do_inotify(int fl) { Ino *i = kzalloc(sizeof *i); i->next = 1; wq_init(&i->wq); laddt(&inos, &i->l); return anon(&ino_ops, i, fl); }
 i64 do_inotify_add(int fd, const char *path, u32 mask) { File *f = fd_file(fd); if (!f || f->ops != &ino_ops) return -EBADF; Ino *i = f->priv; Node *n; i64 e = walk(-100, path, !(mask & 0x2000000), &n, NULL, NULL); if (e) return e; for (int k = 0; k < i->nw; k++) if (i->w[k].n == n) { i->w[k].mask = mask; node_put(n); return i->w[k].wd; } if (i->nw == 128) { node_put(n); return -ENOSPC; } i->w[i->nw] = (Iw){ i->next++, mask, n }; return i->w[i->nw++].wd; }
 i64 do_inotify_rm(int fd, int wd) { File *f = fd_file(fd); if (!f || f->ops != &ino_ops) return -EBADF; Ino *i = f->priv; for (int k = 0; k < i->nw; k++) if (i->w[k].wd == wd) { node_put(i->w[k].n); i->w[k] = i->w[--i->nw]; return 0; } return -EINVAL; }
-u64 activity(File *f) { if (f->ops == &pipe_ops) return ((Pipe *)f->priv)->act; if (f->ops == &sock_ops) return ((Sock *)f->priv)->act; if (f->ops == &ef_ops) return ((Efd *)f->priv)->act; if (f->ops == &tf_ops) return ((Tfd *)f->priv)->act; return ~0ul - 1; }
 
 /* ---- timers of programs ---- */
 typedef struct { List l; int id, sig, notify, tid; u64 val, at, iv; int clk; } Ptm;

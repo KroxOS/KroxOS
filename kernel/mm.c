@@ -60,19 +60,21 @@ u64 pcontig(u32 n) {
 /* ---- small blocks: sizes in powers of two and one step between, each page of one size ---- */
 typedef struct Slab { u32 size, magic; u32 pages; u32 pad; } Slab;
 static const u32 sizes[] = { 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 768, 1008, 1360, 2032, 4080 }; static void *bins[NEL(sizes)];
+/* Finding pages in a row is slow, so blocks of a few pages are kept for the next one who asks. */
+static void *runs[17]; static u32 nruns[17];
 void *kmalloc(size_t n) {
     if (!n) n = 1;
     for (u32 i = 0; i < NEL(sizes); i++) if (n <= sizes[i]) {
         if (!bins[i]) { u64 p = palloc(); Slab *s = P2V(p); *s = (Slab){ sizes[i], 0x4b524f58, 0, 0 }; u32 k = (u32)((PG - 16) / sizes[i]); for (u32 j = 0; j < k; j++) { void **b = (void **)((u8 *)s + 16 + j * sizes[i]); *b = bins[i]; bins[i] = b; } }
         void **b = bins[i]; bins[i] = *b; return b;
     }
-    u32 pg = (u32)(UP(n + 16, PG) / PG); Slab *s = P2V(pg == 1 ? palloc() : pcontig(pg)); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
+    u32 pg = (u32)(UP(n + 16, PG) / PG); Slab *s; if (pg < NEL(runs) && runs[pg]) { s = runs[pg]; runs[pg] = *(void **)s; nruns[pg]--; } else s = P2V(pg == 1 ? palloc() : pcontig(pg)); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
 }
 size_t ksize(void *p) { Slab *s = (Slab *)DOWN((u64)p, PG); return s->size ? s->size : s->pages * PG - 16; }
 void kfree(void *p) {
     if (!p) return;
     Slab *s = (Slab *)DOWN((u64)p, PG); if (s->magic != 0x4b524f58) panic("kfree of a wild pointer %lx", (u64)p);
-    if (!s->size) { u32 n = s->pages; u64 a = V2P(s); s->magic = 0; for (u32 i = 0; i < n; i++) pput(a + i * PG); return; }
+    if (!s->size) { u32 n = s->pages; u64 a = V2P(s); s->magic = 0; if (n < NEL(runs) && nruns[n] < 64) { *(void **)s = runs[n]; runs[n] = s; nruns[n]++; return; } for (u32 i = 0; i < n; i++) pput(a + i * PG); return; }
     for (u32 i = 0; i < NEL(sizes); i++) if (sizes[i] == s->size) { *(void **)p = bins[i]; bins[i] = p; return; }
 }
 void *kzalloc(size_t n) { return memset(kmalloc(n), 0, n); }

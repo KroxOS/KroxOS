@@ -17,6 +17,7 @@ static void run_timers(void) {
     if (lempty(&timed)) return;
     u64 n = now_ns(); EACH(i, &timed) { Thread *t = OF(i, Thread, tq); if (t->wake_at > n) break; ldel(&t->tq); t->timed = false; t->state = T_RUN; enqueue(t, true); }
 }
+u64 sc_n[512], sc_t[512], pf_n, pf_t;
 void schedule(void) {
     Thread *o = cur; if (o && o->state == T_RUN) enqueue(o, false);
     u64 ts = rdtsc(); List *q; for (;;) {
@@ -40,7 +41,8 @@ static int snooze(u64 deadline, bool intr) {
     schedule(); if (cur->wakeflag) return intr && sig_waiting(cur) ? -EINTR : 0; return -ETIMEDOUT;
 }
 int wq_sleep(Wq *q, u64 deadline, bool intr) { Went e = { .t = cur }; laddt(&q->l, &e.l); int r = snooze(deadline, intr); ldel(&e.l); return r; }
-void wq_wake_n(Wq *q, int n) { EACH(i, &q->l) { Went *e = OF(i, Went, l); if (e->hit) *e->hit = true; if (e->t->state == T_SLEEP) { wake_t(e->t); if (!--n) return; } } }
+void wq_wake_n(Wq *q, int n) { EACH(i, &q->l) { Went *e = OF(i, Went, l); if (e->ep) { ep_hit(e->ep); continue; } if (e->hit) *e->hit = true; if (e->t->state == T_SLEEP) { wake_t(e->t); if (!--n) return; } } }
+void wq_free(Wq *q) { EACH(i, &q->l) ldel(i); }     /* its owner goes: nobody may stay linked to it */
 void wq_wake(Wq *q) { wq_wake_n(q, -1); }
 int sleep_until(u64 d) { Wq q; wq_init(&q); int r = wq_sleep(&q, d ? d : ~0ul >> 1, true); return r == -ETIMEDOUT ? 0 : -EINTR; }
 int poll_sleep(u64 deadline) { return snooze(deadline, true); }
@@ -58,7 +60,7 @@ int user_exit(Regs *r) {
 }
 int sys_c(Regs *r) {
     u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; cur->regs = r; cur->in_sys = true; cur->syscall = (int)r->rax; r->no = 256; r->err = r->rax;
-    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx; i64 v = syscall(r); if (trace_name[0] && !strcmp(cur->comm, trace_name)) { bool q = con_quiet; con_quiet = true; char nm[64] = ""; if (nr == 257 || nr == 262 || nr == 267) str_in(nm, (void *)a2, 63); else if (nr == 2 || nr == 4 || nr == 6 || nr == 89 || nr == 21 || nr == 59) str_in(nm, (void *)a1, 63); kprintf("[%d] %lu(%lx, %lx, %lx) %s = %ld\n", cur->tid, nr, a1, a2, a3, nm, v); con_quiet = q; } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
+    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
     return r->no != 256 || r->cs != 0x2b;
 }
 

@@ -40,7 +40,7 @@ void trap_c(Regs *r) {
     }
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
     if (n == 14 && a < USER_END && cur && cur->p->mm) {
-        int s = mm_fault(cur->p->mm, a, r->err & 2, r->err & 16); if (!s) return;
+        extern u64 pf_n, pf_t; u64 t0 = rdtsc(); int s = mm_fault(cur->p->mm, a, r->err & 2, r->err & 16); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { pf_n++; pf_t += rdtsc() - t0; } if (!s) return;
         if (user) { sig_fault(s, 1, a); return; }
     }
     if (!user && n == 14 && ((r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) || (r->rip >= (u64)ustr && r->rip < (u64)ustr_end))) { r->rip = (u64)ucopy_bad; return; }

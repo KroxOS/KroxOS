@@ -67,7 +67,7 @@ bool user_ok(const void *, size_t);
 /* ---- threads and processes ---- */
 typedef struct { u64 r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi, no, err, rip, cs, flags, rsp, ss; } Regs;
 typedef struct Wq { List l; } Wq;
-typedef struct Went { List l; struct Thread *t; bool *hit; } Went;
+typedef struct Went { List l; struct Thread *t; bool *hit; struct Epi *ep; } Went;
 typedef struct { u64 h, flags, restorer, mask; } Sigact;
 typedef struct { i32 signo, err, code, pad; union { struct { i32 pid, uid, status, pad2; i64 ut, st; } k; u64 addr; struct { i32 pid, uid; u64 val; } q; struct { i32 tid, over; u64 val; } t; u8 raw[112]; }; } Siginfo;
 typedef struct { int ref; Sigact a[65]; } Sighand;
@@ -109,7 +109,7 @@ enum { S_FIFO = 0010000, S_CHR = 0020000, S_DIR = 0040000, S_BLK = 0060000, S_RE
 enum { O_WRONLY = 1, O_RDWR = 2, O_ACC = 3, O_CREAT = 0100, O_EXCL = 0200, O_NOCTTY = 0400, O_TRUNC = 01000, O_APPEND = 02000, O_NONBLOCK = 04000, O_DIRECTORY = 0200000, O_NOFOLLOW = 0400000, O_CLOEXEC = 02000000, O_PATH = 010000000, O_TMPFILE = 020200000 };
 enum { POLLIN = 1, POLLPRI = 2, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32, POLLRDNORM = 64, POLLWRNORM = 256, POLLRDHUP = 0x2000 };
 typedef struct Dent { List sib; struct Dent *hnext; struct Node *dir, *n; u32 h; char name[]; } Dent;
-typedef struct PollCtx { Went *e; int n, cap; bool hit; } PollCtx;
+typedef struct PollCtx { Went *e; int n, cap; bool hit; struct Epi *ep; } PollCtx; void ep_hit(struct Epi *); void wq_free(Wq *);
 void poll_on(PollCtx *, Wq *); int poll_file(struct File *, PollCtx *);
 typedef struct Ops {
     i64 (*open)(struct File *); void (*close)(struct File *); i64 (*read)(struct File *, void *u, size_t, u64 *pos); i64 (*write)(struct File *, const void *u, size_t, u64 *pos);
@@ -120,7 +120,7 @@ typedef struct Node {
     u64 *pages; u64 npages; const u8 *base; u64 basesz;                                                                  /* files: changed pages, and the packed original */
     char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks;
 } Node;
-typedef struct File { int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
+typedef struct File { bool watched; int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
 void fs_init(const u8 *img, u64 len); Node *node_new(u32 mode); void node_put(Node *); static inline Node *node_get(Node *n) { n->ref++; return n; }
 i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dir, char *last); Node *mkpath(const char *path, u32 mode); Node *mkdev(const char *path, u32 mode, u32 rdev, const Ops *); Node *mkgen(const char *path, i64 (*g)(Node *, char *, size_t)); Node *mktext(const char *path, const char *text); Node *dir_find(Node *, const char *, size_t); i64 dir_add(Node *, const char *, Node *); void dir_del(Dent *);
 i64 node_read(Node *, void *, size_t, u64 off, bool user); i64 node_write(Node *, const void *, size_t, u64 off, bool user); i64 node_resize(Node *, u64); u64 node_page(Node *, u64 idx, bool write); char *node_path(Node *, char *buf, size_t);
