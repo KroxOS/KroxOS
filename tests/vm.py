@@ -1,13 +1,17 @@
 """Drives a KankaOS image in QEMU: serial shell, keys, mouse, pictures."""
 import json, os, re, socket, subprocess, time, sys
 class VM:
-    def __init__(s, iso, extra=(), uefi=False, mem=2048, tag='vm', serial=True):
+    def __init__(s, iso, extra=(), uefi=False, mem=2048, tag='vm', usb=False):
         s.tag = tag; s.q = f'/tmp/{tag}.qmp'; s.s = f'/tmp/{tag}.ser'
         for f in (s.q, s.s):
             if os.path.exists(f): os.unlink(f)
-        a = ['qemu-system-x86_64', '-M', 'q35', '-cpu', 'max,smap=off', '-m', str(mem), '-smp', '2', '-accel', 'tcg,thread=multi', '-display', 'none', '-vga', 'std', '-cdrom', iso, '-boot', 'd',
+        a = ['qemu-system-x86_64', '-M', 'q35', '-cpu', 'max,smap=off', '-m', str(mem), '-smp', '2', '-accel', 'tcg,thread=multi', '-display', 'none', '-vga', 'std',
              '-qmp', f'unix:{s.q},server,nowait', '-serial', f'unix:{s.s},server,nowait', '-usb', '-device', 'usb-tablet', '-nic', 'user,model=e1000', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=a', '-audiodev', 'none,id=a', *extra]
-        if uefi: a += ['-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd']
+        a += ['-drive', f'file={iso},format=raw,if=none,id=stick,readonly=on', '-device', 'usb-ehci', '-device', 'usb-storage,drive=stick,removable=on,bootindex=1'] if usb else ['-cdrom', iso, '-boot', 'd']
+        if uefi:    # Secure Boot on, with Microsoft's keys, as on a shop PC
+            subprocess.run(['cp', '/usr/share/OVMF/OVMF_VARS_4M.ms.fd', f'/tmp/{tag}.vars'])
+            a[a.index('q35')] = 'q35,smm=on'
+            a += ['-global', 'driver=cfi.pflash01,property=secure,value=on', '-drive', 'if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd', '-drive', f'if=pflash,format=raw,file=/tmp/{tag}.vars']
         s.t0 = time.time(); s.p = subprocess.Popen(a, stderr=open(f'/tmp/{tag}.err', 'w')); time.sleep(1.5)
         s.qs = socket.socket(socket.AF_UNIX); s.qs.connect(s.q); s.qf = s.qs.makefile('rw'); s.qf.readline(); s.cmd('qmp_capabilities')
         s.ss = socket.socket(socket.AF_UNIX); s.ss.connect(s.s); s.ss.settimeout(.5); s.log = ''; s.w = s.h = 0

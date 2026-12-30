@@ -17,6 +17,9 @@ S="$D/sb/usr/lib"
 cp "$(ls "$S"/shim/shimx64.efi.signed.latest "$S"/shim/shimx64.efi.signed 2>/dev/null | head -1)" "$I/EFI/BOOT/BOOTX64.EFI"
 cp "$S/grub/x86_64-efi-signed/gcdx64.efi.signed" "$I/EFI/BOOT/grubx64.efi"; cp "$S/shim/mmx64.efi" "$I/EFI/BOOT/"
 truncate -s 12M "$W/efi.img"; mkfs.vfat -n KANKAEFI "$W/efi.img" >/dev/null; mcopy -s -i "$W/efi.img" "$I/EFI" ::
+# started from a stick, GRUB looks on this small partition first; send it to the big one
+mkdir -p "$W/hop/boot/grub"; printf 'search --no-floppy --set=root --file /live/filesystem.squashfs\nset prefix=($root)/boot/grub\nconfigfile $prefix/grub.cfg\n' > "$W/hop/boot/grub/grub.cfg"
+mcopy -s -i "$W/efi.img" "$W/hop/boot" ::
 xorriso -as mkisofs -quiet -r -J -joliet-long -V KANKAOS -iso-level 3 -o "$O" \
     --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img -partition_offset 16 --mbr-force-bootable \
     -append_partition 2 28732ac11ff8d211ba4b00a0c93ec93b "$W/efi.img" -appended_part_as_gpt -iso_mbr_part_type a2a0d0ebe5b9334487c068b6b72699c7 \
