@@ -7,7 +7,7 @@ R=$(readlink -f "$R")
 for m in proc sys dev dev/pts; do mountpoint -q "$R/$m" || mount --bind "/$m" "$R/$m"; done
 trap 'for m in dev/pts dev sys proc; do umount "$R/$m" || true; done' EXIT
 make -C "$top" install DESTDIR="$R" >/dev/null
-cp -a --no-preserve=ownership "$here/files/." "$R/"
+cp -a --no-preserve=ownership "$here/files/." "$R/"; install -Dm644 "$here/files/etc/initramfs-tools/scripts/krox" "$R/usr/share/krox/layers.sh"
 install -Dm644 -t "$R/usr/share/fonts/truetype/krox" "$top"/assets/fonts/*
 [ ! -e "$R/usr/sbin/policy-rc.d" ] || unlink "$R/usr/sbin/policy-rc.d"
 C() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 "$@"; }

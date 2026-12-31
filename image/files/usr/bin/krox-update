@@ -47,11 +47,11 @@ install)
 back) # to the version before, at the next start
     [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" back
     [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; sync ;;
-started) # the desktop stands: this version is good
-    [ -f $U/trial ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
-    rm -f $U/trial; sync ;;
+started) # the desktop stands: this version is good, and so is the state it stands on
+    [ -d "$U" ] || [ -d "$U/../time" ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
+    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || krox-snap auto >/dev/null 2>&1; fi; sync ;;
 watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
-    sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && "$0" started
+    sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; }
     while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
 *) echo "usage: krox-update check | install | back" >&2; exit 2 ;;
 esac

@@ -31,6 +31,46 @@ krox_update() { # a small update lies over the system; one that did not reach th
 	if [ -f $U/clean ]; then rm -f /run/krox/disk/data/up/usr/bin/krox-* /run/krox/disk/data/up/usr/sbin/krox-*; rm -f $U/clean; fi
 	sync; cur=$(cat $U/current); [ -n "$cur" ] && [ -d "$U/$cur/root/usr" ] && low="$U/$cur/root:$low"
 }
+# ---- time ----  /run/krox/disk/time/N/{sys,home} : kept states, each a layer; X.low : the state it stands on; name, when, version, ok
+# The system and the files of people are two stacks: going back with one does not touch the other. Going back copies nothing and
+# deletes nothing: what is now becomes a kept state itself, and an empty layer goes on top of the chosen one.
+X=/run/krox/disk
+krox_chain() { # STACK ID : the layers of a kept state, newest first; named from inside time/, since a mount takes only 4096 letters
+	i=$2; k=0; while [ -n "$i" ] && [ -d "$X/time/$i/$1" ] && [ $k -lt 250 ]; do printf '%s:' "$i/$1"; i=$(cat "$X/time/$i/$1.low" 2>/dev/null); k=$((k + 1)); done
+}
+krox_next() { n=$(cat "$X/time/next" 2>/dev/null); n=$((${n:-0} + 1)); echo $n > "$X/time/next.new"; mv "$X/time/next.new" "$X/time/next"; echo $n; }
+krox_split() { # once: the files of people move out of the system's layer, by name only
+	mkdir -p "$X/data/up" "$X/data/work" "$X/time" "$X/data/home/work"; [ -d "$X/data/home/up" ] && return 0
+	if [ -d "$X/data/up/home" ]; then mv "$X/data/up/home" "$X/data/home/up"; else mkdir -p "$X/data/home/up"; fi; sync
+}
+krox_top() { # STACK FOLDER TARGET ID : the layer in use goes into the kept state TARGET, a new empty one stands on ID
+	mv "$2/up" "$3/$1"; mv "$2/work" "$3/$1.work"; if [ -f "$X/data/$1.low" ]; then cp "$X/data/$1.low" "$3/$1.low"; fi
+	echo "$4" > "$X/data/$1.low"; mkdir -p "$2/up" "$2/work"; chmod 755 "$2/up"
+}
+krox_back() { # ID WHAT(sys|all) NAME
+	[ -d "$X/time/$1/sys" ] || return 1; n=$(krox_next); T=$X/time/$n; mkdir -p "$T"; echo "$3" > "$T/name"; date '+%Y-%m-%d %H:%M' > "$T/when"; : > "$T/undo"
+	if [ -f "$X/updates/current" ]; then cp "$X/updates/current" "$T/version"; fi
+	krox_top sys "$X/data" "$T" "$1"; if [ "$2" = all ] && [ -d "$X/time/$1/home" ]; then krox_top home "$X/data/home" "$T" "$1"; fi
+	v=$(cat "$X/time/$1/version" 2>/dev/null); if [ -n "$v" ] && [ -d "$X/updates/$v" ] && [ "$v" != "$(cat "$X/updates/current" 2>/dev/null)" ]; then echo "$v" > "$X/updates/current.new"; mv "$X/updates/current.new" "$X/updates/current"; rm -f "${X:?}/updates/trial"; fi
+	sync
+}
+krox_time() { # before the layers are put together
+	if [ -f "$X/time/want" ]; then read -r id what < "$X/time/want"; mv "$X/time/want" "$X/time/done"; krox_back "$id" "$what" "Geri dönüş öncesi"; echo 0 > "$X/time/starts"; return 0; fi
+	s=$(cat "$X/time/starts" 2>/dev/null); s=${s:-0}
+	if [ "$s" -ge 2 ] && [ ! -f "$X/updates/trial" ]; then # two starts in a row never got to the desktop: the last state that did
+		t=$(cat "$X/time/next" 2>/dev/null); t=${t:-0}; bad=$(cat "$X/time/tried" 2>/dev/null)
+		while [ "$t" -gt 0 ]; do if [ -f "$X/time/$t/ok" ] && [ ! -f "$X/time/$t/undo" ] && [ "$t" != "$bad" ]; then break; fi; t=$((t - 1)); done
+		if [ "$t" -gt 0 ]; then krox_back "$t" sys "Açılmayan hâl"; echo "$t" > "$X/time/tried"; echo "$t" > "$X/time/healed"; fi; s=0
+	fi
+	echo $((s + 1)) > "$X/time/starts"; sync
+}
+krox_compose() { # TARGET : the whole system from the disk's layers; $low has the packed ones
+	export LIBMOUNT_FORCE_MOUNT2=always; mkdir -p "$1"; cd "$X/time" || return 1
+	low="$(krox_chain sys "$(cat "$X/data/sys.low" 2>/dev/null)")$low"
+	mount -t overlay -o "noatime,lowerdir=$low,upperdir=$X/data/up,workdir=$X/data/work" krox "$1" || return 1
+	h=$(krox_chain home "$(cat "$X/data/home.low" 2>/dev/null)"); for b in /run/krox/top /run/krox/base; do if [ -d $b/home ]; then h="$h$b/home:"; fi; done; mkdir -p "$1/home"
+	mount -t overlay -o "noatime,lowerdir=${h%:},upperdir=$X/data/home/up,workdir=$X/data/home/work" krox-home "$1/home" || return 1; cd /
+}
 mountroot() {
 	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
 	n=0; mkdir -p /run/krox/cd /run/krox/ram /run/krox/disk; how=krox_find; grep -qw krox.disk /proc/cmdline && how=krox_disk
@@ -44,7 +84,8 @@ mountroot() {
 		if cp "$src"/*.squashfs /run/krox/copy/; then src=/run/krox/copy; umount /run/krox/cd; else umount /run/krox/copy; echo "Not enough RAM, going on from the stick"; fi
 	fi
 	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work; keep=/run/krox/ram; low=/run/krox/top:/run/krox/base
-	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=/run/krox/disk/data; mkdir -p $keep/up $keep/work; krox_update; fi
+	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=$X/data; krox_split; krox_time; krox_update; fi
 	krox_pack "$src/filesystem.squashfs" /run/krox/base && krox_pack "$src/krox.squashfs" /run/krox/top || panic "The files on the stick are damaged. Write it again."
+	if [ "$keep" = "$X/data" ]; then krox_compose "${rootmnt?}" || panic "KroxOS could not be put together."; return; fi
 	mount -t overlay -o noatime,lowerdir=$low,upperdir=$keep/up,workdir=$keep/work krox "${rootmnt?}" || panic "KroxOS could not be put together."
 }

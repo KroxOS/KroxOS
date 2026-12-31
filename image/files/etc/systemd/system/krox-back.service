@@ -1,0 +1,6 @@
+[Unit]
+Description=KroxOS goes back to a kept state
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/share/krox/back.sh

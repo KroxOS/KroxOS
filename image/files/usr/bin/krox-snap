@@ -1,0 +1,52 @@
+#!/bin/bash
+# krox-snap create [NAME] | list | rollback ID [all] | delete ID | auto | say
+# Keeps states of the installed system. Going back needs no copying and no full restart: the layers are stacked anew and the
+# system starts from them, while the kernel goes on. "all" also takes the files in the home folder back.
+set -u; export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; R=/run/krox/snap.said
+no() { echo "E $1" >&2; [ "$(id -u)" = 0 ] && echo "E $1" > $R; exit 1; }
+[ "$(uname -s)" = Krox ] && no "own"                      # our own kernel does not write to the disk
+. /usr/share/krox/layers.sh                               # X, krox_next: the same code that runs at the start
+[ -f "$X/krox/installed" ] && [ -d "$X/data/home/up" ] || no "live"
+say() { [ -n "${DISPLAY:-}" ] && krox-say "$@"; }
+ids() { ls "$X/time" 2>/dev/null | grep -xE '[0-9]+' | sort -rn; }
+one() { head -1 "$X/time/$1/$2" 2>/dev/null; }
+valid() { [[ ${1:-} =~ ^[0-9]+$ ]] && [ -d "$X/time/$1/sys" ]; }
+case "${1:-}" in
+list) for i in $(ids); do a=; [ -f "$X/time/$i/undo" ] && a=" (geri alınan)"; printf '%s\t%s%s  %s  %s\n' "$i" "$(one "$i" name)" "$a" "$(one "$i" when)" "$(one "$i" size)"; done; exit 0 ;;
+say) r=$(cat $R 2>/dev/null); case $r in "S created "*) say "Anlık görüntü alındı" "${r#S created }" ;; "E room") say "Anlık görüntü alınamadı" "Diskte yeterli yer yok" ;; E*) say "Olmadı" "${r#E }" ;; esac; exit 0 ;;
+esac
+[ "$(id -u)" = 0 ] || exec sudo -n --preserve-env=DISPLAY "$(readlink -f "$0")" "$@"
+exec 9> /run/krox/snap.lock; flock -n 9 || no "busy"; mkdir -p "$X/time"
+
+used() { cat "$X"/data/*.low "$X"/time/*/*.low 2>/dev/null | grep -qx "$1"; }
+drop() { valid "$1" || return 1; used "$1" && return 1; rm -rf "${X:?}/time/${1:?}"; }
+prune() { # automatic ones and ways back: the newest six stay
+    k=0; for i in $(ids); do [ -f "$X/time/$i/auto" ] || [ -f "$X/time/$i/undo" ] || continue; k=$((k + 1)); [ $k -gt 6 ] && drop "$i"; done
+}
+before() { # STACK : the newest kept state that stands on the same ground
+    for q in $(ids); do [ "$(one "$q" "$1.low")" = "$(head -1 "$X/data/$1.low" 2>/dev/null)" ] && [ -d "$X/time/$q/$1" ] && { echo "$X/time/$q/$1"; return; }; done; echo /nonexistent
+}
+make_() { # NAME KIND
+    [ "$(df -Bm --output=avail "$X" | tail -1 | tr -dc 0-9)" -gt 600 ] || no "room"
+    t0=$(date +%s%N); n=$(krox_next); N=$X/time/new.$n; mkdir -p "$N"
+    krox-snapcopy "$X/data/up" "$(before sys)" "$N/sys" > "$N/copied" || no "write"
+    krox-snapcopy "$X/data/home/up" "$(before home)" "$N/home" >> "$N/copied" || no "write"
+    for s in sys home; do [ -f "$X/data/$s.low" ] && cp "$X/data/$s.low" "$N/$s.low"; done
+    [ -f "$X/updates/current" ] && cp "$X/updates/current" "$N/version"
+    echo "$1" > "$N/name"; date '+%Y-%m-%d %H:%M' > "$N/when"; [ "$2" = auto ] && : > "$N/auto"; [ "$(cat "$X/time/starts" 2>/dev/null)" = 0 ] && : > "$N/ok"
+    awk '{b+=$3} END {printf "+%.1f MB\n", b/1048576}' "$N/copied" > "$N/size"; sync; mv "$N" "$X/time/$n" || no "write"; sync
+    echo "S created $1, $(( ($(date +%s%N) - t0) / 1000000 )) ms, $(one "$n" size)" | tee $R; prune
+}
+case "${1:-}" in
+create) make_ "$(n=${2:-Elle}; n=${n//[$'\n\t']/ }; printf %s "${n:0:40}")" hand ;;
+auto) # after a start that worked: a new one only if something of the system changed since the last
+    l=$(ids | head -1)
+    if [ -z "$l" ] || [ -f "$X/time/$l/undo" ] || [ "$(one "$l" version)" != "$(cat "$X/updates/current" 2>/dev/null)" ] || [ -n "$(find "$X/data/up" -type f -newer "$X/time/$l/when" ! -path '*/var/*' ! -name machine-id -print -quit)" ]; then make_ "Sağlam açılış" auto; else : > "$X/time/$l/ok"; fi ;;
+healed) say "Sistem kendini onardı" "Üst üste iki açılış masaüstüne varamadı; son sağlam hâle dönüldü"; mv "$X/time/healed" "$X/time/healed.said" ;;
+delete) valid "${2:-}" || no "no such state"; drop "$2" || no "this one is in use" ;;
+rollback)
+    valid "${2:-}" || no "no such state"; [ "$(krox_chain sys "$2" | tr -cd : | wc -c)" -lt 200 ] || no "too many states on top of each other"; w=sys; [ "${3:-}" = all ] && w=all; echo "$2 $w" > "$X/time/want.new"; sync; mv "$X/time/want.new" "$X/time/want"; sync; echo "S back $2" > $R; exec 9>&-
+    # ends the programs, stacks the layers under /run/nextroot and lets systemd go on from there; if not, it happens at the next start
+    systemctl start --no-block krox-back.service || echo "S at the next start" ;;
+*) sed -n 2,4p "$0" >&2; exit 2 ;;
+esac

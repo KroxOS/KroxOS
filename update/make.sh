@@ -6,12 +6,12 @@ V=$(cat image/files/usr/share/krox/version); W=$(mktemp -d); trap 'rm -rf "${W:?
 grep -q "kernel $V," kernel/main.c || { echo "kernel/main.c does not say $V" >&2; exit 1; }
 make all kernel >/dev/null
 # the desktop on Linux
-make install DESTDIR="$W/p/root" >/dev/null; cp -a --no-preserve=ownership image/files/. "$W/p/root/"; rm -rf "${W:?}/p/root/etc/initramfs-tools" "${W:?}/p/root/etc/skel"; chmod 440 "$W/p/root/etc/sudoers.d/krox"
+make install DESTDIR="$W/p/root" >/dev/null; cp -a --no-preserve=ownership image/files/. "$W/p/root/"; install -Dm644 image/files/etc/initramfs-tools/scripts/krox "$W/p/root/usr/share/krox/layers.sh"; rm -rf "${W:?}/p/root/etc/initramfs-tools" "${W:?}/p/root/etc/skel"; chmod 440 "$W/p/root/etc/sudoers.d/krox"
 # the start-up script goes behind the early system as a small archive of its own
 mkdir -p "$W/i/scripts"; cp image/files/etc/initramfs-tools/scripts/krox "$W/i/scripts/krox"; (cd "$W/i"; find . | sort | cpio -o -H newc -R 0:0 --quiet) > "$W/p/initrd-krox.img"
 cp image/grub-disk.cfg "$W/p/grub.cfg"
 # our own kernel, and the desktop programs for it
-cp build/krox-kernel "$W/p/kernel"; mkdir -p "$W/x/usr/bin" "$W/x/usr/share/krox"; for b in bar box comp do splash files power run settings shot tasks term wm; do install -m755 "build/krox-$b" "$W/x/usr/bin/"; done
+cp build/krox-kernel "$W/p/kernel"; mkdir -p "$W/x/usr/bin" "$W/x/usr/share/krox"; for b in bar box comp do snapcopy splash files power run settings shot tasks term wm; do install -m755 "build/krox-$b" "$W/x/usr/bin/"; done
 ln -sf krox-do "$W/x/usr/bin/krox-say"; cp -a --no-preserve=ownership image/kernel-files/. "$W/x/"; cp image/files/usr/bin/krox-update "$W/x/usr/bin/"; cp image/files/usr/share/krox/{version,update.pub} "$W/x/usr/share/krox/"
 # things the first Krox image does not have; ROOT is the package root the images are made of
 R=${ROOT:?ROOT: the package root}; L=usr/lib/x86_64-linux-gnu; mkdir -p "$W/x/$L"; cp -L "$R/usr/bin/nice" "$R/usr/bin/renice" "$W/x/usr/bin/"; cp -L "$R/$L/libxcb-present.so.0" "$W/x/$L/"
