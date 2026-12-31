@@ -70,6 +70,7 @@ rm -rf "${new:?}/boot/grub.new"; cp -r $cd/boot/grub $new/boot/grub.new && cp $c
 rm -rf "${new:?}/boot/grub"; mv $new/boot/grub.new $new/boot/grub
 cp -r $cd/EFI $efi/ && mkdir -p $efi/boot/grub && cp $cd/krox/boot/efi.cfg $efi/boot/grub/grub.cfg || fail "write"
 mountpoint -q $efi && mountpoint -q $new || fail "write"
+[ "$1" = install ] || rm -f $new/data/up/usr/bin/krox-*          # small fixes put there by hand; the new system has them
 if [ "$1" = install ]; then
     U=$new/data/up; H=$U/home/krox; chmod 755 $U; host=$(printf %s "$name" | LC_ALL=C.UTF-8 sed 'y/çğıöşüâîûÇĞİÖŞÜÂÎÛ/cgiosuaiucgiosuaiu/' | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-' | sed 's/^-*//; s/-*$//' | head -c 30); host=${host:-krox}
     mkdir -p $U/etc $U/usr/share/applications $H/.config/krox $U/home; chmod 750 $H
