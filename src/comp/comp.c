@@ -25,7 +25,7 @@ enum { K_NONE, K_IN, K_OUT, K_GLIDE };
 typedef struct { double x, y, w, h; } Box;
 typedef struct W W;
 struct W {
-    Window id; int x, y, w, h, bw; bool mapped, argb, popup, input_only, dead, shaped, hidden, glide, bare;
+    Window id; int x, y, w, h, bw; bool mapped, argb, popup, input_only, dead, shaped, hidden, glide, bare, solid, bent; XserverRegion clip;
     Visual *vis; Pixmap pix; Picture pic; Damage dam; int pw, ph;
     int kind; double t0, len; Box from; bool to_bar; double shown; /* opacity last drawn */
     W *below;                                   /* next one down */
@@ -62,7 +62,7 @@ static Box at(const W *w, double t, double *o) {
 }
 static void go(W *w, int kind, double len, Box from) { w->kind = kind; w->t0 = now(); w->len = len; w->from = from; add(from); add(box(w)); }
 
-static void drop_pix(W *w) { if (w->pic) XRenderFreePicture(d, w->pic); if (w->pix) XFreePixmap(d, w->pix); w->pic = None; w->pix = None; }
+static void drop_pix(W *w) { w->bent = false; if (w->pic) XRenderFreePicture(d, w->pic); if (w->pix) XFreePixmap(d, w->pix); w->pic = None; w->pix = None; }
 static void take_pix(W *w) {
     if (w->pic || !w->mapped || w->input_only) return;
     w->pix = XCompositeNameWindowPixmap(d, w->id); w->pw = w->w + 2 * w->bw; w->ph = w->h + 2 * w->bw;
@@ -157,27 +157,42 @@ static void make_back(void) {
     XRenderPictFormat *f = XRenderFindVisualFormat(d, DefaultVisual(d, scr)); backpix = XCreatePixmap(d, root, (unsigned)sw, (unsigned)sh, (unsigned)DefaultDepth(d, scr)); back = XRenderCreatePicture(d, backpix, f, 0, NULL);
     if (!front) { XRenderPictureAttributes a = { .subwindow_mode = IncludeInferiors }; front = XRenderCreatePicture(d, overlay, f, CPSubwindowMode, &a); }
 }
-static void draw_w(W *w, double t) {
-    double o; Box b = at(w, t, &o); take_pix(w); if (!w->pic) return;
-    if (!w->bare && !w->argb && !w->shaped) draw_shadow(b, o);
+/* Each point is painted once. First from the top down: whole windows, each only where nothing above covers it. Then from the
+   bottom up what lets things shine through (shadows, fading windows), each where it was not covered. */
+static void put(W *w, Box b, double o) {
     Picture mask = None; if (o < .995) { XRenderColor k = { 0, 0, 0, (unsigned short)(o * 65535) }; mask = XRenderCreateSolidFill(d, &k); }
-    bool scaled = w->kind && (fabs(b.w - w->pw) > .5 || fabs(b.h - w->ph) > .5); int bwd = (int)lround(b.w), bht = (int)lround(b.h); if (bwd < 1 || bht < 1) { if (mask) XRenderFreePicture(d, mask); return; }
-    double fx = scaled ? (double)w->pw / bwd : 1, fy = scaled ? (double)w->ph / bht : 1;
-    XTransform m = { { { XDoubleToFixed(fx), 0, 0 }, { 0, XDoubleToFixed(fy), 0 }, { 0, 0, XDoubleToFixed(1) } } };
-    XRenderSetPictureTransform(d, w->pic, &m); XRenderSetPictureFilter(d, w->pic, scaled ? FilterBilinear : FilterNearest, NULL, 0);
-    XserverRegion clip = None;
-    if (w->shaped && !scaled && w->mapped) { clip = XFixesCreateRegionFromWindow(d, w->id, WindowRegionBounding); XFixesTranslateRegion(d, clip, (int)b.x, (int)b.y); XFixesIntersectRegion(d, clip, clip, dirty); XFixesSetPictureClipRegion(d, back, 0, 0, clip); }
-    XRenderComposite(d, w->argb || mask || (w->shaped && scaled) ? PictOpOver : PictOpSrc, w->pic, mask, back, 0, 0, 0, 0, (int)lround(b.x), (int)lround(b.y), (unsigned)bwd, (unsigned)bht);
-    if (clip) { XFixesSetPictureClipRegion(d, back, 0, 0, dirty); XFixesDestroyRegion(d, clip); }
+    bool scaled = w->kind && (fabs(b.w - w->pw) > .5 || fabs(b.h - w->ph) > .5); int bwd = (int)lround(b.w), bht = (int)lround(b.h);
+    if (bwd > 0 && bht > 0) {
+        double fx = scaled ? (double)w->pw / bwd : 1, fy = scaled ? (double)w->ph / bht : 1;
+        XTransform m = { { { XDoubleToFixed(fx), 0, 0 }, { 0, XDoubleToFixed(fy), 0 }, { 0, 0, XDoubleToFixed(1) } } };
+        if (scaled || w->bent) { XRenderSetPictureTransform(d, w->pic, &m); XRenderSetPictureFilter(d, w->pic, scaled ? FilterBilinear : FilterNearest, NULL, 0); w->bent = scaled; }
+        XRenderComposite(d, w->argb || mask || (w->shaped && scaled) ? PictOpOver : PictOpSrc, w->pic, mask, back, 0, 0, 0, 0, (int)lround(b.x), (int)lround(b.y), (unsigned)bwd, (unsigned)bht);
+    }
     if (mask) XRenderFreePicture(d, mask);
 }
-static void up(W *w, double t) { if (!w) return; up(w->below, t); if ((w->mapped || w->kind == K_OUT) && !w->input_only && w->x < sw && w->y < sh && w->x + w->w > -R && w->y + w->h > -R) draw_w(w, t); }
+static bool shown(W *w) { return (w->mapped || w->kind == K_OUT) && !w->input_only && w->x < sw && w->y < sh && w->x + w->w > -R && w->y + w->h > -R; }
+static void upper(W *w, double t) {
+    if (!w) return;
+    upper(w->below, t); if (!w->clip) return;
+    double o; Box b = at(w, t, &o); XFixesSetPictureClipRegion(d, back, 0, 0, w->clip); if (!w->bare && !w->argb && !w->shaped) draw_shadow(b, o);
+    if (!w->solid) put(w, b, o);
+    XFixesDestroyRegion(d, w->clip); w->clip = None;
+}
 static void paint(void) {
-    double t = now();
-    XFixesSetPictureClipRegion(d, back, 0, 0, dirty); XFixesSetPictureClipRegion(d, front, 0, 0, dirty);
-    if (wallpic) XRenderComposite(d, PictOpSrc, wallpic, None, back, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh); else XRenderComposite(d, PictOpSrc, black, None, back, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
-    up(top, t);
-    XRenderComposite(d, PictOpSrc, back, None, front, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
+    double t = now(); XserverRegion left = XFixesCreateRegion(d, NULL, 0); XFixesCopyRegion(d, left, dirty);
+    for (W *w = top; w; w = w->below) {
+        w->clip = None; if (!shown(w)) continue;
+        take_pix(w); if (!w->pic) continue;
+        double o; Box b = at(w, t, &o); w->solid = !w->argb && !w->kind && w->mapped;
+        if (!w->solid) { w->clip = XFixesCreateRegion(d, NULL, 0); XFixesCopyRegion(d, w->clip, left); continue; }
+        XserverRegion own = XFixesCreateRegionFromWindow(d, w->id, WindowRegionBounding), vis = XFixesCreateRegion(d, NULL, 0); XFixesTranslateRegion(d, own, (int)b.x + w->bw, (int)b.y + w->bw);
+        XFixesIntersectRegion(d, vis, own, left); XFixesSubtractRegion(d, left, left, own); XFixesSetPictureClipRegion(d, back, 0, 0, vis); put(w, b, 1);
+        if (!w->bare && !w->shaped) { w->clip = vis; XFixesCopyRegion(d, vis, left); } else XFixesDestroyRegion(d, vis);
+        XFixesDestroyRegion(d, own);
+    }
+    XFixesSetPictureClipRegion(d, back, 0, 0, left); XRenderComposite(d, PictOpSrc, wallpic ? wallpic : black, None, back, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh); XFixesDestroyRegion(d, left);
+    upper(top, t);
+    XFixesSetPictureClipRegion(d, back, 0, 0, dirty); XFixesSetPictureClipRegion(d, front, 0, 0, dirty); XRenderComposite(d, PictOpSrc, back, None, front, 0, 0, 0, 0, 0, 0, (unsigned)sw, (unsigned)sh);
     XFixesSetRegion(d, dirty, NULL, 0); any = false;
 }
 /* A game over the whole screen talks to the screen directly, with nothing in between. */
@@ -247,9 +262,9 @@ int main(void) {
         double t = now(); bool moving = false;
         for (W *w = top, *nx; w; w = nx) { nx = w->below; if (!w->kind) continue; if (t - w->t0 >= w->len) finish(w); else { double o; add(at(w, t, &o)); add(at(w, last, &o)); moving = true; } }
         check_direct();
-        if (any && !direct) { if (t - last >= 7) { paint(); last = t; } } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
+        if (any && !direct) { if (t - last >= 15.5) {      /* 60 a second: more than that only waits in line for the screen */ paint(); last = t; } } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
         XSync(d, False); if (XPending(d)) continue;
-        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, moving || (any && !direct) ? 8 : -1);
+        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, moving || (any && !direct) ? (int)fmax(1, 16 - (now() - last)) : -1);
     }
     XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XCompositeReleaseOverlayWindow(d, root); XSync(d, False); return 0;
 }
