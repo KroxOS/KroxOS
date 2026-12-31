@@ -118,6 +118,7 @@ static void add_win(Window id, bool quiet) {
     if (a.map_state == IsViewable) on_map(w, quiet);
 }
 static void restack(W *w, Window above) { /* directly over this sibling; None is the bottom */
+    if (above) { W *q = top; while (q && (q->id != above || q->dead)) q = q->below; if (!q) { if (top != w) { unlink_w(w); w->below = top; top = w; add(box(w)); } return; } }      /* over the screen of our own: the very top */
     if ((w->below && w->below->id == above && !w->below->dead) || (!w->below && !above)) return;
     unlink_w(w); W **p = &top; if (above) while (*p && ((*p)->id != above || (*p)->dead)) p = &(*p)->below; else while (*p) p = &(*p)->below;
     w->below = *p; *p = w; add(box(w));
