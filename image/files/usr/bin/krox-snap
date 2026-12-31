@@ -24,6 +24,7 @@ used() { cat "$X"/data/*.low "$X"/time/*/*.low 2>/dev/null | grep -qx "$1"; }
 drop() { valid "$1" || return 1; used "$1" && return 1; rm -rf "${X:?}/time/${1:?}"; }
 prune() { # automatic ones and ways back: the newest six stay
     k=0; for i in $(ids); do [ -f "$X/time/$i/auto" ] || [ -f "$X/time/$i/undo" ] || continue; k=$((k + 1)); [ $k -gt 6 ] && drop "$i"; done
+    return 0
 }
 before() { # STACK : the newest kept state that stands on the same ground
     for q in $(ids); do [ "$(one "$q" "$1.low")" = "$(head -1 "$X/data/$1.low" 2>/dev/null)" ] && [ -d "$X/time/$q/$1" ] && { echo "$X/time/$q/$1"; return; }; done; echo /nonexistent

@@ -13,7 +13,7 @@ R=$W/root; boot() { umount "$R/home" "$R" 2>/dev/null; dash -c ". $W/layers.sh; 
 desktop() { echo 0 > "$D/time/starts"; sn auto >/dev/null; }
 boot; ok "first start: own files are there" "$(cat $R/home/krox/doc)" "my file"; ok "they have their own layer now" "$(ls $D/data/up)" etc; ok "system from the packed part" "$(cat $R/etc/conf)" base; desktop; ok "a start that worked is kept" "$(sn list | cut -f2 | grep -c "^Sağlam açılış ")" 1
 echo mine > "$R/etc/conf"; rm "$R/etc/gone"; mkdir "$R/opt"; head -c 30000000 /dev/urandom > "$R/opt/big"; ln -s big "$R/opt/link"; mkfifo "$R/opt/pipe"; chown 1000:1000 "$R/opt/big"; chmod 4750 "$R/opt/big"; python3 -c 'import os,sys; os.setxattr(sys.argv[1],"user.tag",b"red")' "$R/opt/big"
-sn create "iki" > "$W/o"; ok "made by hand" "$(cut -d, -f1 "$W/o")" "S created iki"; echo "    $(cat "$W/o")"; I=$(sn list | head -1 | cut -f1)
+sn create "iki" > "$W/o"; ok "and says that it worked" $? 0; ok "made by hand" "$(cut -d, -f1 "$W/o")" "S created iki"; echo "    $(cat "$W/o")"; I=$(sn list | head -1 | cut -f1)
 u0=$(df -Bk --output=used "$D" | tail -1); sn create "üç" > "$W/o"; echo "    $(cat "$W/o")"; ok "what did not change takes no room" "$(( ($(df -Bk --output=used "$D" | tail -1 | tr -dc 0-9) - ${u0//[^0-9]/}) < 1000 ))" 1
 echo broken > "$R/etc/conf"; : > "$R/opt/big"; echo x > "$R/etc/gone"; echo "newer text" > "$R/home/krox/doc"; mkdir "$R/junk"; echo 0.6 > "$D/updates/current"
 sn rollback "$I" >/dev/null; t0=$(date +%s%N); boot; t1=$(date +%s%N); echo "    layers changed and put together in $(( (t1 - t0) / 1000000 )) ms"

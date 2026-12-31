@@ -63,10 +63,14 @@ GU void guard_lock(const Rule *r, int nr) {
     struct landlock_path_beneath_attr b = { .allowed_access = WR, .parent_fd = open("/home", O_PATH | O_CLOEXEC) }; if (b.parent_fd >= 0) { syscall(SYS_landlock_add_rule, f, LANDLOCK_RULE_PATH_BENEATH, &b, 0); close(b.parent_fd); }
     if (!prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) syscall(SYS_landlock_restrict_self, f, 0); close(f);
 }
+GU void guard_reply(char *b) { static Rule r[32]; int nr = 0; for (char *l = strtok(b, "\n"); l && nr < 32; l = strtok(NULL, "\n")) if (!strncmp(l, "rule ", 5) && l[5] && l[6] == ' ') { r[nr].v = l[5]; snprintf(r[nr++].path, sizeof r->path, "%s", l + 7); } guard_lock(r, nr); }
+/* A ghost is still to be built, with sudo: it takes its lock along (KROX_LOCK) and puts it on inside. */
+GU void guard_later(void) { char *l = getenv("KROX_LOCK"); if (!l) return; static char b[8192]; snprintf(b, sizeof b, "%s", l); unsetenv("KROX_LOCK"); guard_reply(b); }
 /* In the new child, once it stands in its own group and before exec: the guard learns who it is, sets what it may do and answers. */
-GU void guard_app(const char *cmd, bool krox) {
+GU void guard_app_(const char *cmd, bool krox, bool later) {
     char nm[40], own[280], b[8192]; guard_who(cmd, nm, sizeof nm, own, sizeof own); int f = guard_dial(); if (f < 0) return; snprintf(b, sizeof b, "app %s\t%s\n", nm, own); if (send(f, b, strlen(b), MSG_NOSIGNAL) < 0) { close(f); return; }
     size_t n = 0; struct pollfd p = { f, POLLIN, 0 }; while (n < sizeof b - 1 && poll(&p, 1, 2000) > 0) { ssize_t k = recv(f, b + n, sizeof b - 1 - n, 0); if (k <= 0) break; n += (size_t)k; b[n] = 0; if (strstr(b, ".\n")  && (n < 3 || !strcmp(b + n - 2, ".\n"))) break; } b[n] = 0; close(f); if (krox || strncmp(b, "lock\n", 5)) return;
-    static Rule r[32]; int nr = 0; for (char *l = strtok(b, "\n"); l && nr < 32; l = strtok(NULL, "\n")) if (!strncmp(l, "rule ", 5) && l[5] && l[6] == ' ') { r[nr].v = l[5]; snprintf(r[nr++].path, sizeof r->path, "%s", l + 7); } guard_lock(r, nr);
+    if (later) setenv("KROX_LOCK", b, 1); else guard_reply(b);
 }
+GU void guard_app(const char *cmd, bool krox) { guard_app_(cmd, krox, false); }
 #endif
