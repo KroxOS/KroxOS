@@ -9,15 +9,15 @@ BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/kr
 all: $(BINS)
 build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(C) -lxcb -ldl -lm
-build/krox-tasks: src/apps/tasks.c src/apps/theme.h | build
+build/krox-tasks: src/apps/tasks.c src/common/box.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
-build/krox-wm: src/wm/wm.c src/common/ui.h src/common/theme_data.h | build
-	$(CC) $(CFLAGS) -o $@ $< $(X)
-build/krox-bar: src/bar/bar.c src/common/ui.h | build
+build/krox-wm: src/wm/wm.c src/common/box.h src/common/ui.h src/common/theme_data.h | build
+	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
+build/krox-bar: src/bar/bar.c src/common/box.h src/common/ui.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
 build/krox-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ src/run/run.c src/run/pe.c $(G) -lX11
-build/krox-files: src/apps/files.c src/apps/theme.h | build
+build/krox-files: src/apps/files.c src/common/box.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
 build/krox-term: src/apps/term.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(V)

@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../common/ui.h"
+#include "../common/box.h"
 
 enum { BARH = 44, LW = 460, ROW = 48, MAXWIN = 64, MAXAPP = 256, MAXDESK = 60, DW = 104, DH = 104 };
 typedef struct { Window w; char title[200]; bool hidden, urgent; double x0, x1; cairo_surface_t *icon; long geo; } Win;
@@ -52,7 +53,7 @@ static void on_term(int s) { (void)s; quit = 1; }
 
 static void spawn(const char *cmd) {
     if (fork() == 0) {
-        close(ConnectionNumber(d)); setsid(); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
+        close(ConnectionNumber(d)); setsid(); box_new_app(); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         const char *home = getenv("HOME"); if (home && chdir(home)) {}
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL); _exit(127);
     }

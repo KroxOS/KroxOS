@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <sys/utsname.h>
 #include "theme.h"
+#include "../common/box.h"
 
 enum { C_ICON, C_NAME, C_SIZE, C_DATE, C_PATH, C_BYTES, C_TIME, C_DIR, NCOL };
 static GtkWidget *win, *tree, *side, *entry, *foot, *b_back, *b_fwd, *b_up;
@@ -38,8 +39,9 @@ static void run(Done f, gpointer u, const char *const *argv) {
     if (!s) { if (f) f(FALSE, e->message, u); g_error_free(e); return; }
     Call *c = g_new(Call, 1); c->f = f; c->u = u; g_subprocess_communicate_utf8_async(s, NULL, NULL, ran, c);
 }
+static void own_app(gpointer u) { (void)u; box_new_app(); }
 static void start(const char *const *argv) {
-    GError *e = NULL; if (!g_spawn_async(cwd, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &e)) { say("That did not open", e->message); g_error_free(e); }
+    GError *e = NULL; if (!g_spawn_async(cwd, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, own_app, NULL, NULL, &e)) { say("That did not open", e->message); g_error_free(e); }
 }
 
 /* ---- the list ---- */

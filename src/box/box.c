@@ -122,7 +122,7 @@ static int apply1(int pid, Want w) { np = 0; pids[np++] = pid; grow(); return ap
 
 /* ================= does it hold? ================= */
 static int bad; static void line(bool ok, const char *w, const char *f, ...) __attribute__((format(printf, 3, 4)));
-static void line(bool ok, const char *w, const char *f, ...) { char t[256]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); printf("  %s  %-30s %s\n", ok ? "\033[1;32mOK\033[0m" : "\033[1;31mNO\033[0m", T(w), t); fflush(stdout); bad += !ok; }
+static void line(bool ok, const char *w, const char *f, ...) { char t[256]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); const char *x = T(w); int n = 0; for (const char *c = x; *c; c++) n += (*c & 0xc0) != 0x80; printf("  %s  %s%*s %s\n", ok ? "\033[1;32mOK\033[0m" : "\033[1;31mNO\033[0m", x, n < 30 ? 30 - n : 0, "", t); fflush(stdout); bad += !ok; }
 static double cpu_of(int pid) { char p[64], b[512]; snprintf(p, sizeof p, "/proc/%d/stat", pid); if (box_get(p, b, sizeof b) <= 0) return 0; char *c = strrchr(b, ')'); unsigned long u = 0, s = 0; if (c) sscanf(c + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &u, &s); return (double)(u + s) / (double)sysconf(_SC_CLK_TCK); }
 static pid_t child(void (*f)(volatile long *), volatile long *m) { pid_t p = fork(); if (!p) { box_new_app(); f(m); _exit(0); } ms(200); return p; }
 static void spin(volatile long *m) { for (;;) ++*m; }
@@ -165,6 +165,6 @@ int main(int argc, char **argv) {
     }
     for (int i = 1; i < argc; i++) { char *e; long v = strtol(argv[i], &e, 10); if (!*e && *argv[i]) { if (v <= 1 || kill((pid_t)v, 0)) { if (errno == ESRCH) continue; fprintf(stderr, "krox-box: %ld: %s\n", v, strerror(errno)); return 1; } if (is_vital((int)v)) { fprintf(stderr, "krox-box: %s\n", T("this belongs to the screen; without it nothing could be clicked")); return 1; } if (np < N) pids[np++] = (int)v; } else if (!word(argv[i], &w)) return usage(); }
     if (!np) { fprintf(stderr, "krox-box: %s\n", T("that process is gone")); return 1; } if (w.frozen < 0 && w.cpu < 0 && w.net < 0 && w.mem < 0) return usage(); grow();
-    if (w.frozen == 1) for (int i = 0; i < np; i++) if (pids[i] == getppid()) { fprintf(stderr, "krox-box: %s\n", T("this terminal would freeze itself")); return 1; }
+    if (w.frozen == 1) for (int i = 0; i < np; i++) if (pids[i] == getppid()) { fprintf(stderr, "krox-box: %s\n", T("it cannot freeze itself")); return 1; }
     return apply(&w);
 }

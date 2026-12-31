@@ -17,12 +17,14 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <math.h>
 #include "../common/ui.h"
+#include "../common/box.h"
 
 enum { BORDER = 4, TITLE = 30, BTN = 34, EDGE = 8 };
 enum { T_NORMAL, T_DIALOG, T_DOCK, T_DESKTOP, T_PLAIN };
 enum { M_NONE, M_FULL, M_LEFT, M_RIGHT };
-enum { H_NONE, H_TITLE, H_MIN, H_MAX, H_CLOSE, H_SIZE };
+enum { H_NONE, H_TITLE, H_MIN, H_MAX, H_CLOSE, H_SIZE, H_ICE };
 
 typedef struct { int x, y, w, h; } Rect;
 typedef struct Client Client;
@@ -31,7 +33,7 @@ struct Client {
     Rect g, old;                /* client area on the root; before maximizing */
     Rect laid; int laid_t, laid_b;   /* as it was put on the screen last */
     int type, max;
-    bool full, iconic, above, deco, input, takefocus, candelete, canping, skip, hung, urgent;
+    bool full, iconic, above, deco, input, takefocus, candelete, canping, skip, hung, urgent, iced; int pid;
     int minw, minh, maxw, maxh, incw, inch, basew, baseh;
     Window trans;
     int strut[4];               /* left right top bottom */
@@ -53,7 +55,7 @@ struct Client {
  X(_NET_WM_STATE_SKIP_TASKBAR) X(_NET_WM_STATE_DEMANDS_ATTENTION) X(_NET_WM_STATE_FOCUSED) \
  X(_NET_WM_WINDOW_TYPE) X(_NET_WM_WINDOW_TYPE_DOCK) X(_NET_WM_WINDOW_TYPE_DESKTOP) \
  X(_NET_WM_WINDOW_TYPE_DIALOG) X(_NET_WM_WINDOW_TYPE_SPLASH) X(_NET_WM_WINDOW_TYPE_UTILITY) \
- X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_STRUT) X(_NET_WM_STRUT_PARTIAL) X(_NET_WM_PING) \
+ X(_NET_WM_WINDOW_TYPE_NORMAL) X(_NET_WM_STRUT) X(_NET_WM_STRUT_PARTIAL) X(_NET_WM_PING) X(_NET_WM_PID) X(_KROX_BOX) \
  X(_NET_WM_MOVERESIZE) X(_NET_SHOWING_DESKTOP) X(_NET_WM_ALLOWED_ACTIONS) X(_KROX_LAUNCHER) X(_KROX_LOOK) X(_KROX_ICONIFY) X(_KROX_GLIDE) X(_NET_WM_ICON_GEOMETRY)
 #define X(a) A##a,
 enum { ATOMS(X) NATOMS };
@@ -97,7 +99,7 @@ static void on_term(int s) { (void)s; quit = 1; }
 static void spawn(const char *cmd) {
     if (fork() == 0) {
         close(ConnectionNumber(d));
-        setsid();
+        setsid(); box_new_app();
         signal(SIGCHLD, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
@@ -243,6 +245,10 @@ static void publish_workarea(void) {
 }
 
 /* ---- drawing ---- */
+static const Col C_ICE = { .55, .84, 1 }, C_DARK = { .04, .08, .12 };
+static bool can_ice(Client *c) { return c->pid > 1 && c->type != T_DIALOG; }
+/* The app behind the window, and all it started, stops or goes on. The kernel does it, through krox-box. */
+static void ice(Client *c, bool on) { char s[80]; snprintf(s, sizeof s, "exec krox-box %d %s", c->pid, on ? "freeze" : "thaw"); spawn(s); }
 static void draw(Client *c) {
     if (!managed(c) || !inset_t(c)) return;
     Rect f = frame_rect(c); int b = inset_b(c), top = inset_t(c) - TITLE;
@@ -263,11 +269,12 @@ static void draw(Client *c) {
         cairo_rectangle(k, 0.5, 0.5, f.w - 1, f.h - 1); cairo_stroke(k);
     }
     bool canmax = !fixed_size(c), isdlg = c->type == T_DIALOG;
-    int nb = 1 + (canmax ? 1 : 0) + (isdlg ? 0 : 1);
+    int nb = 1 + (canmax ? 1 : 0) + (isdlg ? 0 : 1) + can_ice(c);
     double room = f.w - b - nb * BTN - 40;
     /* the title sits on a red slab that runs off the left edge */
     char txt[300];
-    snprintf(txt, sizeof txt, "%s", c->hung ? "Frozen. Close again to kill it" : c->title);
+    if (c->iced) snprintf(txt, sizeof txt, "%s: %s", T("Stopped"), c->title); else snprintf(txt, sizeof txt, "%s", c->hung ? "Frozen. Close again to kill it" : c->title);
+    Col lead = c->iced ? C_ICE : C_RED;
     if (room > 30) {
         PangoLayout *l = pango_cairo_create_layout(k); int tw, th;
         PangoFontDescription *fd = pango_font_description_new(); pango_font_description_set_family(fd, FONT);
@@ -277,17 +284,17 @@ static void draw(Client *c) {
         pango_layout_get_pixel_size(l, &tw, &th);
         pango_font_description_free(fd); g_object_unref(l);
         double w = imax(60, imin(tw, (int)room)) + 24;
-        if (on || c->hung) {
-            ui_slab(k, -TITLE, top, w + TITLE, TITLE); ui_col(k, C_RED); cairo_fill(k);
-            ui_slab(k, w + 4, top, 5, TITLE); ui_cola(k, C_RED, 0.55); cairo_fill(k);
-            ui_slab(k, w + 13, top, 2, TITLE); ui_cola(k, C_RED, 0.35); cairo_fill(k);
+        if (on || c->hung || c->iced) {
+            ui_slab(k, -TITLE, top, w + TITLE, TITLE); ui_col(k, lead); cairo_fill(k);
+            ui_slab(k, w + 4, top, 5, TITLE); ui_cola(k, lead, 0.55); cairo_fill(k);
+            ui_slab(k, w + 13, top, 2, TITLE); ui_cola(k, lead, 0.35); cairo_fill(k);
         } else {
             ui_slab(k, -TITLE, top, w + TITLE, TITLE); ui_col(k, C_RAISED); cairo_fill(k);
         }
-        ui_text(k, txt, b + 10, top + TITLE / 2.0, imin((int)room, 4000), 15, 600, on || c->hung ? C_ON : C_MUTED);
+        ui_text(k, txt, b + 10, top + TITLE / 2.0, imin((int)room, 4000), 15, 600, c->iced ? C_DARK : on || c->hung ? C_ON : C_MUTED);
     }
-    int kinds[3], n = 0;
-    kinds[n++] = H_CLOSE; if (canmax) kinds[n++] = H_MAX; if (!isdlg) kinds[n++] = H_MIN;
+    int kinds[4], n = 0;
+    kinds[n++] = H_CLOSE; if (canmax) kinds[n++] = H_MAX; if (!isdlg) kinds[n++] = H_MIN; if (can_ice(c)) kinds[n++] = H_ICE;
     for (int i = 0; i < n; i++) {
         double x = f.w - b - (i + 1) * BTN, cy = top + TITLE / 2.0, cx = x + BTN / 2.0;
         if (c->hover == kinds[i]) {
@@ -300,6 +307,10 @@ static void draw(Client *c) {
         } else if (kinds[i] == H_MAX) {
             if (c->max) { cairo_rectangle(k, cx - 5, cy - 2, 7, 7); cairo_move_to(k, cx - 1, cy - 5); cairo_line_to(k, cx + 5, cy - 5); cairo_line_to(k, cx + 5, cy + 1); }
             else cairo_rectangle(k, cx - 5, cy - 5, 10, 10);
+        } else if (kinds[i] == H_ICE) { /* a snowflake; while the app is stopped, the sign to go on */
+            if (c->iced) { ui_col(k, C_ICE); cairo_move_to(k, cx - 4, cy - 6); cairo_line_to(k, cx + 6, cy); cairo_line_to(k, cx - 4, cy + 6); cairo_close_path(k); cairo_fill(k); }
+            else for (int q = 0; q < 3; q++) { double a = M_PI / 2 + q * M_PI / 3, x1 = cos(a) * 6.5, y1 = sin(a) * 6.5; cairo_move_to(k, cx - x1, cy - y1); cairo_line_to(k, cx + x1, cy + y1); for (int z = -1; z <= 1; z += 2) { double bx = cx + x1 * .6 * z, by = cy + y1 * .6 * z; cairo_move_to(k, bx + cos(a + .8) * 3 * z, by + sin(a + .8) * 3 * z); cairo_line_to(k, bx, by); cairo_line_to(k, bx + cos(a - .8) * 3 * z, by + sin(a - .8) * 3 * z); } }
+            cairo_set_line_width(k, 1.2);
         } else { cairo_move_to(k, cx - 5, cy + 4); cairo_line_to(k, cx + 5, cy + 4); }
         cairo_stroke(k);
     }
@@ -507,6 +518,7 @@ static void activate(Client *c) {
     focus(c);
 }
 static void ask_close(Client *c) {
+    if (c->iced) { ice(c, false); c->iced = false; draw(c); }      /* only an app that runs can ask about unsaved work */
     if (c->hung || !c->candelete) { XKillClient(d, c->win); return; }
     if (c->canping && !c->pinged) { c->pinged = ms(); send_proto(c, A_NET_WM_PING); }
     send_proto(c, AWM_DELETE_WINDOW);
@@ -548,7 +560,7 @@ static void manage(Window w, bool existing) {
     c->win = w; c->serial = ++serial; c->g = c->old = (Rect){ at.x, at.y, at.width, at.height };
     c->type = read_type(w);
     if (!XGetTransientForHint(d, w, &c->trans) || c->trans == w || c->trans == root) c->trans = None;
-    XSizeHints h; read_size(c, &h); read_title(c); read_hints(c); read_protocols(c); read_motif(c);
+    XSizeHints h; read_size(c, &h); read_title(c); read_hints(c); read_protocols(c); read_motif(c); { unsigned long n; long *v = (long *)prop(w, A[A_NET_WM_PID], XA_CARDINAL, 32, &n); if (v && n && v[0] > 1) c->pid = (int)v[0]; if (v) XFree(v); } c->iced = box_frozen(c->pid);
     c->next = stack; stack = c;
     if (c->type == T_DOCK || c->type == T_DESKTOP) {
         read_strut(c);
@@ -612,8 +624,8 @@ static int hit(Client *c, int x, int y, int *edge) {
     *edge = 0;
     if (!inset_t(c)) return H_NONE;
     if (y >= top && y < top + TITLE) {
-        int i = (f.w - b - 1 - x) / BTN, kinds[3], n = 0;
-        kinds[n++] = H_CLOSE; if (!fixed_size(c)) kinds[n++] = H_MAX; if (c->type != T_DIALOG) kinds[n++] = H_MIN;
+        int i = (f.w - b - 1 - x) / BTN, kinds[4], n = 0;
+        kinds[n++] = H_CLOSE; if (!fixed_size(c)) kinds[n++] = H_MAX; if (c->type != T_DIALOG) kinds[n++] = H_MIN; if (can_ice(c)) kinds[n++] = H_ICE;
         if (x < f.w - b && i >= 0 && i < n && !(b && y < top + 2)) return kinds[i];
     }
     if (b && !fixed_size(c)) {
@@ -689,7 +701,7 @@ static void on_button(XButtonEvent *e) {
     }
     if (e->button > 3) return;
     int edge, h = hit(c, e->x, e->y, &edge);
-    if (h != H_CLOSE) activate(c);
+    if (h != H_CLOSE && h != H_ICE) activate(c);
     if (e->button != 1) return;
     if (h == H_TITLE) {
         if (last && e->time - last < 350 && lastw == c->frame) { last = 0; set_max(c, c->max ? M_NONE : M_FULL); return; }
@@ -706,6 +718,7 @@ static void on_release(XButtonEvent *e) {
     case H_CLOSE: ask_close(c); break;
     case H_MAX: set_max(c, c->max ? M_NONE : M_FULL); break;
     case H_MIN: set_iconic(c, true); break;
+    case H_ICE: ice(c, !c->iced); break;
     default: break;
     }
 }
@@ -857,6 +870,7 @@ static void on_message(XClientMessageEvent *e) {
 static void on_property(XPropertyEvent *e) {
     Client *c = find(e->window);
     if (e->window == root && e->atom == A[A_KROX_LOOK]) { ui_load(); for (Client *o = stack; o; o = o->next) draw(o); return; }
+    if (e->window == root && e->atom == A[A_KROX_BOX]) { for (Client *o = stack; o; o = o->next) if (managed(o) && o->pid) { bool f = box_frozen(o->pid); if (f != o->iced) { o->iced = f; o->pinged = 0; draw(o); } } return; }
     if (!c || c->win != e->window) return;
     if (!managed(c)) {
         if (e->atom == A[A_NET_WM_STRUT_PARTIAL] || e->atom == A[A_NET_WM_STRUT]) {

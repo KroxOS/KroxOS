@@ -1,2 +1,2 @@
-tr=Baştan sona hızlandırma: fare ve pencereler her işin önünde, çizim ekranın ritmine bağlı, boşta işlemci uyuyor, RAM azaldı. Krox çekirdeğinin zamanlayıcısı ve disk okuması yenilendi.
-en=Faster all through: the mouse and windows go before all other work, drawing follows the screen, the processor sleeps when idle, less RAM. The Krox kernel has a new scheduler and disc reading.
+tr=Uygulama dondurma ve sınırlama: her pencerenin başlığında kar tanesi düğmesi, Görevler'de Dondur ve Sınırla. RAM, işlemci ve internet sınırını çekirdek uygular. Denemek için Terminal'e: krox-box prove
+en=Stop and limit apps: a snowflake button on each window, Stop and Limit in the task manager. The kernel enforces the memory, processor and internet limits. To check it, type in the terminal: krox-box prove
