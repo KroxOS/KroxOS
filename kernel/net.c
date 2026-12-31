@@ -9,7 +9,7 @@ u32 net_ip; static u32 mask, gate, dns[3]; static int ndns; static u8 mac[6]; st
 bool net_up(void) { return net_ip != 0; }
 
 /* ================= cards ================= */
-enum { NBUF = 256, BUF = 2048, VH = 10 };
+enum { NBUF = 128, BUF = 2048, VH = 10 };
 static u8 *rxbuf, *txbuf; static int irq = -1; static bool dirty;          /* dirty: packets wait for the card to be told */
 static u8 *(*tx_slot)(void); static void (*tx_go)(u32 len), (*tx_tell)(void), (*rx_poll)(void); static bool (*irq_mine)(void);
 static void eth_in(u8 *p, u32 n);
@@ -58,8 +58,8 @@ static bool e_init(u64 bar) {
     extern void map_regs(u64, u64); map_regs(bar, 0x20000); er = P2V(bar); ER(0xd8) = ~0u; ER(0) |= 1u << 26; for (u64 e = now_ns() + 20000000; now_ns() < e;) {} ER(0xd8) = ~0u; (void)ER(0xc0); ER(0) = (ER(0) | 0x40) & ~(1u << 31 | 1u << 3);
     u32 l = ER(0x5400), h = ER(0x5404); memcpy(mac, &l, 4); memcpy(mac + 4, &h, 2); if (!l && !(h & 0xffff)) return false; for (u32 i = 0; i < 128; i++) ER(0x5200 + i * 4) = 0;
     u64 p = pcontig(2); memset(P2V(p), 0, 2 * PG); erx = P2V(p); etx = P2V(p + PG); for (int i = 0; i < NBUF; i++) erx[i].a = V2P(rxbuf + i * BUF);
-    ER(0x2800) = (u32)p; ER(0x2804) = (u32)(p >> 32); ER(0x2808) = PG; ER(0x2810) = 0; ER(0x2818) = NBUF - 1; ER(0x100) = 1u << 1 | 1u << 15 | 1u << 26;
-    ER(0x3800) = (u32)(p + PG); ER(0x3804) = (u32)((p + PG) >> 32); ER(0x3808) = PG; ER(0x3810) = 0; ER(0x3818) = 0; ER(0x410) = 0x602006; ER(0x400) = 1u << 1 | 1u << 3 | 0xfu << 4 | 0x40u << 12 | 1u << 28; ER(0xd0) = 1u << 7 | 1u << 4 | 1u << 6 | 1u << 2;
+    ER(0x2800) = (u32)p; ER(0x2804) = (u32)(p >> 32); ER(0x2808) = NBUF * 16; ER(0x2810) = 0; ER(0x2818) = NBUF - 1; ER(0x100) = 1u << 1 | 1u << 15 | 1u << 26;
+    ER(0x3800) = (u32)(p + PG); ER(0x3804) = (u32)((p + PG) >> 32); ER(0x3808) = NBUF * 16; ER(0x3810) = 0; ER(0x3818) = 0; ER(0x410) = 0x602006; ER(0x400) = 1u << 1 | 1u << 3 | 0xfu << 4 | 0x40u << 12 | 1u << 28; ER(0xd0) = 1u << 7 | 1u << 4 | 1u << 6 | 1u << 2;
     tx_slot = e_slot; tx_go = e_go; tx_tell = e_tell; rx_poll = e_poll; irq_mine = e_mine; return true;
 }
 
@@ -75,14 +75,14 @@ static void pci_scan(u32 bus, int depth) {
             if ((id & 0xffff) == 0x1af4 && id >> 16 == 0x1000) have = v_init(bar);
             else if (id == 0x100e8086 || id == 0x100f8086 || id == 0x10d38086 || id == 0x10ea8086 || id == 0x15028086 || id == 0x15038086) have = e_init(b64);
             if (have) irq = (int)(pr(at, 0x3c) & 0xff);
-        } else pw(at, 4, (pr(at, 4) & 0xffff) | 1u << 10);                            /* no driver: its interrupt line stays quiet */
+        } else if (at != disk_pci) pw(at, 4, (pr(at, 4) & 0xffff) | 1u << 10);                            /* no driver: its interrupt line stays quiet */
         if (!fn && !(hdr & 0x80)) break;
     }
 }
 static u8 *slot(void) { u8 *b = tx_slot(); if (b) return b; tx_tell(); u64 e = rdtsc() + tsc_khz * 2; while (!(b = tx_slot()) && rdtsc() < e) __asm__ volatile("pause"); return b; }
 static u32 drop;      /* netdrop=N at the start: loses one packet in N, to test */
 static void sent(u32 n) { if (drop && rnd() % drop == 0) return; txb += n; txp++; tx_go(n); }
-static void flush(void) { if (dirty) { dirty = false; tx_tell(); } }
+static u64 net_at; static void when(void); static void flush(void) { if (dirty) { dirty = false; tx_tell(); when(); } }
 
 /* ================= ARP and IP ================= */
 static u32 sum(const void *p, u32 n, u32 s) { const u8 *b = p; u64 t = s; while (n >= 32) { const u32 *w = (const u32 *)b; t += (u64)w[0] + w[1] + w[2] + w[3]; t += (u64)w[4] + w[5] + w[6] + w[7]; b += 32; n -= 32; } while (n >= 2) { t += *(const u16 *)b; b += 2; n -= 2; } if (n) t += *b; while (t >> 16) t = (t & 0xffff) + (t >> 16); return (u32)t; }
@@ -155,7 +155,7 @@ static void out(Tcb *t) {
     if (fin && !t->fin_acked && t->nxt - t->una == total) { seg(t, t->nxt, ACK | FIN, 0, 0); t->nxt++; if (sd(t->nxt, t->top) > 0) t->top = t->nxt; }
     t->probe = false; if (!t->rto_at && (t->nxt != t->una || total)) t->rto_at = now_ns() + t->rto;
 }
-void tcp_kick(Sock *q) { Tcb *t = q->net; if (!t) return; if (!q->peer && t->st == SYN_SENT) { tcp_end(t, 0); return; } if (!q->peer && !t->end_at) t->end_at = now_ns() + 60 * SEC; out(t); flush(); }
+void tcp_kick(Sock *q) { Tcb *t = q->net; if (!t) return; if (!q->peer && t->st == SYN_SENT) { tcp_end(t, 0); return; } if (!q->peer && !t->end_at) t->end_at = now_ns() + 60 * SEC; out(t); flush(); when(); }
 void tcp_room(Sock *q) { Tcb *t = q->net; if (!t || t->st != OPEN || t->fin_got) return; if (sd(t->rcv + room(t), t->adv) >= SOCKBUF / 4 || (t->adv - t->rcv < 2 * t->mss && room(t) >= 4 * t->mss)) { seg(t, t->nxt, ACK, 0, 0); flush(); } }
 i64 tcp_connect(Sock *s, u32 ip, u16 port) {
     if (mem_free < 4096 && !mem_want(4096)) return -ENOMEM; Tcb *t = kzalloc(sizeof *t); Sock *q = sk_new(1); q->fam = 2; q->taken = true; q->name = kzalloc(17); q->name[0] = 2; memcpy(q->name + 2, &port, 2); memcpy(q->name + 4, &ip, 4); q->namelen = 16;
@@ -237,7 +237,14 @@ static void eth_in(u8 *f, u32 n) {
 }
 static void work(void) { rx_poll(); if (!lempty(&tcbs)) tcp_acks(); flush(); }
 void net_irq(int n) { if (have && n == irq && irq_mine()) work(); }
-void net_tick(u64 now) { if (!have) return; work(); static u64 next; if (!lempty(&tcbs)) tcp_tick(now); if (now >= next) { next = now + 100000000; arp_tick(now); dhcp_tick(now); } flush(); }
+/* The next moment this file has to do something by itself; packets come by interrupt. */
+u64 net_next(void) { return have ? net_at : ~0ul; }
+static void when(void) {
+    u64 at = dnext ? dnext : now_ns() + SEC; EACH(i, &tcbs) { Tcb *t = OF(i, Tcb, l); if (t->rto_at) at = MIN(at, t->rto_at); if (t->end_at) at = MIN(at, t->end_at); }
+    for (u32 i = 0; i < NEL(arps); i++) if (arps[i].ip && !arps[i].ok && arps[i].tries) at = MIN(at, arps[i].at + SEC);
+    net_at = MAX(at, now_ns() + 500000); timer_soon(net_at);
+}
+void net_tick(u64 now) { if (!have) return; net_at = 0; work(); if (!lempty(&tcbs)) tcp_tick(now); arp_tick(now); dhcp_tick(now); flush(); net_at = 0; when(); }
 
 /* ---- what programs may ask ---- */
 i64 net_ioctl(u32 c, u64 a) {
@@ -255,5 +262,5 @@ void net_init(void) {
     li(&tcbs); extern void pic_open(int); { char *o = cmdline; while (*o && strncmp(o, "netdrop=", 8)) o++; if (*o) for (o += 8; *o >= '0' && *o <= '9'; o++) drop = drop * 10 + (u32)(*o - '0'); } rxbuf = P2V(pcontig(NBUF * BUF / PG)); txbuf = P2V(pcontig(NBUF * BUF / PG)); xid = (u32)rnd(); pci_scan(0, 0); mkgen("/proc/net/dev", g_dev); mkgen("/proc/net/route", g_route); mkgen("/proc/net/tcp", g_tcp); mktext("/proc/net/if_inet6", ""); mktext("/proc/net/udp", ""); mktext("/proc/net/tcp6", ""); mktext("/proc/net/udp6", "");
     if (!have) return; mkgen("/sys/class/net/eth0/operstate", g_oper); mkgen("/sys/class/net/eth0/carrier", g_oper); mktext("/sys/class/net/eth0/type", "1\n");
     Node *e; if (!walk(-100, "/etc", true, &e, NULL, NULL)) { Node *old = dir_find(e, "resolv.conf", 11); if (old) EACH(i, &e->kids) { Dent *x = OF(i, Dent, sib); if (!strcmp(x->name, "resolv.conf")) dir_del(x); } resolv = node_new(S_REG | 0644); dir_add(e, "resolv.conf", resolv); node_put(e); }
-    if (irq > 0 && irq < 16) pic_open(irq); dnext = now_ns();
+    if (irq > 0 && irq < 16) pic_open(irq); dnext = now_ns(); net_at = dnext;
 }

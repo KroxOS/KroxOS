@@ -49,14 +49,14 @@ static inline void ldel(List *x) { x->n->p = x->p; x->p->n = x->n; x->n = x->p =
 
 /* ---- memory ---- */
 void pmm_init(u64 mb); u64 palloc(void); u64 pallocz(void); void pref(u64 p); void pput(u64 p); u32 pcount(u64 p); u64 pcontig(u32 n); void pmm_give(u64 p, u64 len); bool mem_want(u64 pages);
-void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
+void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); void img_fetch(u64 no, u64 lo, u64 hi); void disk_irq(int n); extern u32 disk_pci; bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
 extern u64 mem_total, mem_free; void *kmalloc(size_t); void *kzalloc(size_t); void kfree(void *); void *krealloc(void *, size_t); size_t ksize(void *);
 struct Node; struct File;
 typedef struct { u64 a, e; u32 prot, flags; struct Node *n; u64 off; u64 phys; } Vma;   /* phys: device memory */
 typedef struct Mm { int ref; u64 cr3; Vma *v; int nv, cap; u64 brk0, brk, hint, stack_lo; u64 rss, arg0, arg1, env0, env1; } Mm;
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_WC = 1 << 3 | 0, PTE_IMG = 1 << 9 /* a page of the system image: may be dropped */, PTE_DEV = 1 << 10 };
 #define PTE_NX (1ul << 63)
-Mm *mm_new(void); Mm *mm_fork(Mm *); void mm_put(Mm *); void mm_use(Mm *); int mm_fault(Mm *, u64 addr, bool write, bool exec); Vma *vma_at(Mm *, u64);
+Mm *mm_new(void); Mm *mm_fork(Mm *); void mm_put(Mm *); void mm_use(Mm *); int mm_fault(Mm *, u64 addr, bool write, bool exec, bool may_sleep); Vma *vma_at(Mm *, u64);
 i64 mm_map(Mm *, u64 addr, u64 len, u32 prot, u32 flags, struct Node *, u64 off, u64 phys); i64 mm_unmap(Mm *, u64, u64); i64 mm_protect(Mm *, u64, u64, u32); i64 mm_remap(Mm *, u64, u64, u64, u32, u64); u64 mm_phys(Mm *, u64);
 void mm_drop_file(struct Node *, u64 from);
 enum { PROT_R = 1, PROT_W = 2, PROT_X = 4, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_FIXED = 16, MAP_ANON = 32, MAP_GROWSDOWN = 256, MAP_NORESERVE = 0x4000, MAP_POPULATE = 0x8000, MAP_FIXED_NOREPLACE = 0x100000 };
@@ -83,12 +83,12 @@ typedef struct Proc { bool keep, caps; u64 vt[2], viv[2];
 } Proc;
 enum { T_RUN, T_SLEEP, T_STOP, T_DEAD };
 typedef struct Thread {
-    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int slice; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask;
+    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int lvl; u64 burst, t_run; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask;
 } Thread;
 extern Thread *cur; extern int nprocs; extern List procs; extern u64 stat_ctx, stat_fork;
 void sched_init(void); void schedule(void); void yield(void); void wake_t(Thread *); int wq_sleep(Wq *, u64 deadline, bool intr); void wq_wake(Wq *); void wq_wake_n(Wq *, int); static inline void wq_init(Wq *q) { li(&q->l); }
 int sleep_until(u64 deadline); /* 0 time came, -EINTR signal */
-void tick(Regs *); void idle_loop(void) __attribute__((noreturn));
+void tick(Regs *); void timer_soon(u64 at); void breathe(void); void clock_at(u64 at); extern bool resched; void idle_loop(void) __attribute__((noreturn));
 Thread *thread_new(Proc *, u64 stack_src); Thread *thread_find(int tid); Proc *proc_find(int pid); void proc_exit(int code, bool group) __attribute__((noreturn)); i64 do_clone(Regs *, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig); i64 do_wait(int pid, u64 st, int opt, u64 ru, u64 info, int idtype); i64 do_exec(const char *path, char **argv, char **envp, Regs *);
 void fpu_save(Thread *); void fpu_load(Thread *); extern u32 fpu_size;
 void proc_uname(char *six65);

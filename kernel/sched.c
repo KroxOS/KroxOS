@@ -1,14 +1,35 @@
-/* Threads, processes, sleeping and waking. Two queues: who has just been woken goes first, who used up its
-   turn goes behind. That is what makes the desktop answer at once while something heavy runs. */
+/* Threads, processes, sleeping and waking.
+   Four levels, and the highest one that has somebody runs:
+     0  the screen: threads of programs with nice below 0 (X, window manager, bar, compositor)
+     1  just woken: answers quickly, then sleeps again
+     2  working: used more than a moment since it last slept
+     3  background: nice 10 and above
+   A thread that wakes with a higher level takes the processor at once: from programs at any instruction, inside the kernel
+   at the marked places (breathe). Nobody stays on 0 or 1 by working: after a while of work without sleep a thread goes down.
+   There is no fixed tick. The clock is set to the next moment something is due; with nothing to do the processor sleeps. */
 #include "k.h"
 void switch_to(u64 *old, u64 new_); void new_thread(void); void set_kstack(u64);
-Thread *cur; List procs; int nprocs; u64 stat_ctx, stat_fork; static List qhi, qlo, timed; static List tid_hash[256]; static int next_tid = 1; static u64 idle_ksp; static Thread *corpse; u64 idle_tsc;
+Thread *cur; List procs; int nprocs; u64 stat_ctx, stat_fork; enum { LV = 4 }; static List qs[LV], timed; bool resched; static u64 ran_at[LV]; static bool arm_; static u64 armed = ~0ul, soft_at = ~0ul, slice_end; void net_tick(u64); u64 net_next(void); static List tid_hash[256]; static int next_tid = 1; static u64 idle_ksp; static Thread *corpse; u64 idle_tsc;
 enum { KSTACK = 4 };
-void sched_init(void) { li(&procs); li(&qhi); li(&qlo); li(&timed); for (int i = 0; i < 256; i++) li(&tid_hash[i]); }
+void sched_init(void) { li(&procs); for (int i = 0; i < LV; i++) li(&qs[i]); li(&timed); for (int i = 0; i < 256; i++) li(&tid_hash[i]); }
 Thread *thread_find(int tid) { EACH(i, &tid_hash[tid & 255]) { Thread *t = OF(i, Thread, hash); if (t->tid == tid) return t; } return NULL; }
 Proc *proc_find(int pid) { EACH(i, &procs) { Proc *p = OF(i, Proc, all); if (p->pid == pid) return p; } return NULL; }
 
-static void enqueue(Thread *t, bool hi) { if (t->queued) return; t->queued = true; laddt(hi ? &qhi : &qlo, &t->run); }
+/* how long a thread may work and still count as quick */
+static int level(Thread *t, bool gave_way) { u64 ms = t->burst / tsc_khz; int n = t->p->nice; if (n >= 10) return 3; if (gave_way) return 2; return n < 0 && ms < 40 ? 0 : ms < 8 ? 1 : 2; }
+static void put_on(Thread *t, int l, bool front) { if (t->queued) return; if (lempty(&qs[l])) ran_at[l] = now_ns(); t->queued = true; t->lvl = l; if (front) ladd(&qs[l], &t->run); else laddt(&qs[l], &t->run); arm_ = true; if (!cur || cur->state != T_RUN || l < cur->lvl) resched = true; }
+static void enqueue(Thread *t, bool woken) { if (woken) t->burst = 0; put_on(t, level(t, false), false); }
+static int top_level(void) { for (int i = 0; i < LV; i++) if (!lempty(&qs[i])) return i; return LV; }
+/* Who works or waits behind is never forgotten: after a while without a turn its level gets one. */
+static int pick(void) { static const u64 most[LV] = { 0, 0, 40000000, 250000000 }; u64 n = now_ns(); for (int i = 2; i < LV; i++) if (!lempty(&qs[i]) && n - ran_at[i] > most[i]) return i; return top_level(); }
+/* A timer of a program or of the network is due at this time. */
+void timer_soon(u64 at) { if (at && at < soft_at) { soft_at = at; arm_ = true; } }
+static void arm(void) {
+    arm_ = false; u64 n = now_ns(), at = soft_at; at = MIN(at, net_next()); if (!lempty(&timed)) at = MIN(at, OF(timed.n, Thread, tq)->wake_at);
+    if (cur && top_level() < LV) at = MIN(at, slice_end);
+    if (cur && (cur->p->vt[0] || cur->p->vt[1])) at = MIN(at, n + 4000000);
+    at = MIN(at, n + 2 * SEC); if (at < armed || armed <= n) { armed = at; clock_at(at); }
+}
 void wake_t(Thread *t) { if (t->state == T_SLEEP) { t->state = T_RUN; t->wakeflag = true; if (t->timed) { ldel(&t->tq); t->timed = false; } enqueue(t, true); } }
 static void stack_put(u8 *);
 static void sig_drop(Pending *q) { while (q->q) { Sq *x = q->q; q->q = x->n; kfree(x); } }
@@ -17,24 +38,27 @@ static void run_timers(void) {
     if (lempty(&timed)) return;
     u64 n = now_ns(); EACH(i, &timed) { Thread *t = OF(i, Thread, tq); if (t->wake_at > n) break; ldel(&t->tq); t->timed = false; t->state = T_RUN; enqueue(t, true); }
 }
-bool show_errs; static struct Rl { int tid, nr; u64 a, b, c, d; i64 v; } rl_[8192]; static u32 rl_n;
-void last_calls(void) { bool q = con_quiet; con_quiet = true; kprintf("-- last calls of %d %s\n", cur->tid, cur->comm); for (u32 i = 0; i < 8192; i++) { struct Rl *l = &rl_[(rl_n + i) & 8191]; if (l->tid == cur->tid) kprintf("  %d(%lx, %lx, %lx, %lx) = %ld\n", l->nr, l->a, l->b, l->c, l->d, l->v); } con_quiet = q; }
+bool show_errs; static struct Rl { int tid, nr; u64 a, b, c, d; i64 v; } *rl_; static u32 rl_n;      /* only with errs=1 */
+void last_calls(void) { bool q = con_quiet; con_quiet = true; kprintf("-- last calls of %d %s\n", cur->tid, cur->comm); if (!rl_) return; for (u32 i = 0; i < 8192; i++) { struct Rl *l = &rl_[(rl_n + i) & 8191]; if (l->tid == cur->tid) kprintf("  %d(%lx, %lx, %lx, %lx) = %ld\n", l->nr, l->a, l->b, l->c, l->d, l->v); } con_quiet = q; }
  u64 sc_n[512], sc_t[512], pf_n, pf_t;
+static bool gave_way;
 void schedule(void) {
-    Thread *o = cur; if (o && o->state == T_RUN) enqueue(o, false);
-    u64 ts = rdtsc(); List *q; for (;;) {
-        q = !lempty(&qhi) ? &qhi : &qlo; if (!lempty(q)) break;
-        /* nothing to do: wait for an interrupt */
-        Thread *keep = cur; u64 a = rdtsc(); cur = NULL; __asm__ volatile("sti; hlt; cli"); cur = keep; idle_tsc += rdtsc() - a; run_timers();
+    Thread *o = cur; u64 ts = rdtsc(); if (o) { u64 ran = ts - o->t_in; o->st += ran; o->t_in = ts; o->burst += ts - o->t_run; if (o->state == T_RUN) { put_on(o, level(o, gave_way), now_ns() < slice_end && !gave_way); } }
+    gave_way = false; int l; while ((l = pick()) == LV) {
+        /* nothing to do: the processor sleeps until an interrupt */
+        Thread *keep = cur; cur = NULL; arm(); u64 a = rdtsc(); __asm__ volatile("sti; hlt; cli"); cur = keep; idle_tsc += rdtsc() - a;
     }
-    Thread *t = OF(q->n, Thread, run); ldel(&t->run); t->queued = false; t->slice = 2; if (t == o) { o->st += ts - o->t_in; o->t_in = rdtsc(); return; }
-    if (o) { if (o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); } o->st += ts - o->t_in; } t->t_in = rdtsc();
+    Thread *t = OF(qs[l].n, Thread, run); ldel(&t->run); t->queued = false; resched = false; arm_ = true; ran_at[l] = now_ns(); slice_end = ran_at[l] + (l == 3 ? 12000000 : 6000000); ts = rdtsc(); t->t_run = ts; if (t == o) { o->t_in = ts; return; }
+    if (o && o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); } t->t_in = ts;
     stat_ctx++; cur = t; mm_use(t->p->mm); set_kstack((u64)t->kstack + KSTACK * PG); wrmsr(0xc0000100, t->fs); wrmsr(0xc0000102, t->gs); fpu_load(t); 
     switch_to(o ? &o->ksp : &idle_ksp, t->ksp); reap_corpse();
 }
-void yield(void) { schedule(); }
+/* Long work inside the kernel stops here for a moment: interrupts come in, and who is more urgent goes first. Only where the
+   caller holds references to everything it goes on with. */
+void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); }
+void yield(void) { gave_way = true; schedule(); }      /* behind everybody who works: the one it waits for may be among them */
 void idle_loop(void) { schedule(); panic("the first thread came back"); }
-static void sleep_queue(u64 at) { cur->wake_at = at; List *i = timed.p; while (i != &timed && OF(i, Thread, tq)->wake_at > at) i = i->p; ladd(i, &cur->tq); cur->timed = true; }
+static void sleep_queue(u64 at) { cur->wake_at = at; List *i = timed.p; while (i != &timed && OF(i, Thread, tq)->wake_at > at) i = i->p; ladd(i, &cur->tq); cur->timed = true; arm_ = true; }
 /* Sleeps until woken. 0 woken, -EINTR a signal came, -ETIMEDOUT. deadline 0: none. */
 static int snooze(u64 deadline, bool intr) {
     if (intr && sig_waiting(cur)) return -EINTR;
@@ -51,19 +75,22 @@ int poll_sleep(u64 deadline) { return snooze(deadline, true); }
 
 void proc_timers(u64 now);
 void tick(Regs *r) {
-    static u64 last; u64 n = now_ns(); u64 dt = MIN(n - last, 20000000ul); last = n; { extern void net_tick(u64); net_tick(n); } run_timers(); proc_timers(n); if (!cur || !(r->cs & 3)) return;
+    static u64 last; u64 n = now_ns(), dt = MIN(n - last, 5000000ul); last = n; armed = ~0ul; arm_ = true;
+    run_timers(); if (n >= net_next()) net_tick(n);
+    if (n >= soft_at) { soft_at = ~0ul; proc_timers(n); }
+    if (!cur || !(r->cs & 3)) return;
     for (int i = 0; i < 2; i++) { u64 *v = &cur->p->vt[i]; if (*v) { if (*v > dt) *v -= dt; else { *v = cur->p->viv[i]; sig_send(cur->p, i ? SIGPROF : SIGVTALRM, NULL); } } }
-    if (!lempty(&qhi) || --cur->slice <= 0) schedule();
+    if (n >= slice_end && top_level() < LV) resched = true;
 }
 /* Runs on every way back to a program. 1: registers were changed, take the slow way out. */
 int user_exit(Regs *r) {
-    cur->regs = r; int ch = 0;
+    cur->regs = r; int ch = 0; if (resched) schedule(); if (arm_) arm();
     while (sig_waiting(cur) || cur->has_saved || (cur->in_sys && r->no == 256 && (i64)r->rax == -ERESTART)) { u64 rip = r->rip, sp = r->rsp; sig_deliver(r, cur->in_sys); cur->in_sys = false; if (rip != r->rip || sp != r->rsp) ch = 1; if (!sig_waiting(cur) && !cur->has_saved) break; ch = 1; }
     cur->in_sys = false; u64 t = rdtsc(); cur->st += t - cur->t_in; cur->t_in = t; return ch;
 }
 int sys_c(Regs *r) {
     u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; cur->regs = r; cur->in_sys = true; cur->syscall = (int)r->rax; r->no = 256; r->err = r->rax;
-    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (show_errs) { struct Rl *l = &rl_[rl_n++ & 8191]; *l = (struct Rl){ cur->tid, (int)nr, a1, a2, a3, r->r10, v }; } if (show_errs && v < 0 && v > -512 && v != -EAGAIN && v != -ENOENT && v != -ETIMEDOUT && v != -EINTR && v != -EINPROGRESS) { bool q = con_quiet; con_quiet = true; kprintf("[%d %s] call %lu(%lx, %lx, %lx, %lx) = %ld\n", cur->tid, cur->comm, nr, a1, a2, a3, r->r10, v); con_quiet = q; } if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
+    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (show_errs) { if (!rl_) rl_ = kzalloc(8192 * sizeof *rl_); struct Rl *l = &rl_[rl_n++ & 8191]; *l = (struct Rl){ cur->tid, (int)nr, a1, a2, a3, r->r10, v }; } if (show_errs && v < 0 && v > -512 && v != -EAGAIN && v != -ENOENT && v != -ETIMEDOUT && v != -EINTR && v != -EINPROGRESS) { bool q = con_quiet; con_quiet = true; kprintf("[%d %s] call %lu(%lx, %lx, %lx, %lx) = %ld\n", cur->tid, cur->comm, nr, a1, a2, a3, r->r10, v); con_quiet = q; } if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
     return r->no != 256 || r->cs != 0x2b;
 }
 
@@ -76,7 +103,7 @@ Thread *thread_new(Proc *p, u64 stack_src) {
     (void)stack_src; Thread *t = kzalloc(sizeof *t); t->kstack = stack_get(); t->tid = next_tid++; li(&t->run); li(&t->tq); laddt(&tid_hash[t->tid & 255], &t->hash); t->cpu_mask = 1;
     u8 *raw = kzalloc(fpu_size + 80); u8 *al = (u8 *)UP((u64)raw + 8, 64); ((void **)al)[-1] = raw; t->fpu = al; *(u16 *)al = 0x37f; *(u32 *)(al + 24) = 0x1f80;
     if (!p) { p = kzalloc(sizeof *p); p->pid = p->pgid = p->sid = t->tid; li(&p->kids); li(&p->sib); li(&p->threads); li(&p->timers); wq_init(&p->wait); laddt(&procs, &p->all); nprocs++; p->start = now_ns(); p->exitsig = SIGCHLD; p->dumpable = true;
-        for (int i = 0; i < 16; i++) p->rl[i][0] = p->rl[i][1] = ~0ul; p->rl[3][0] = 8 << 20; p->rl[7][0] = 1024; p->rl[7][1] = 524288; p->rl[4][0] = 0; p->rl[6][0] = p->rl[6][1] = 1024; }
+        for (int i = 0; i < 16; i++) p->rl[i][0] = p->rl[i][1] = ~0ul; p->rl[3][0] = 8 << 20; p->rl[7][0] = 1024; p->rl[7][1] = 524288; p->rl[13][0] = p->rl[13][1] = 30; p->rl[4][0] = 0; p->rl[6][0] = p->rl[6][1] = 1024; }
     t->p = p; laddt(&p->threads, &t->inproc); p->nthreads++; return t;
 }
 static void ready(Thread *t) { Regs *r = t->regs = (Regs *)((u64)t->kstack + KSTACK * PG) - 1; (void)r; u64 *s = (u64 *)r; *--s = (u64)new_thread; for (int i = 0; i < 6; i++) *--s = 0; t->ksp = (u64)s; }
@@ -104,7 +131,7 @@ i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if (!(fl & 0x100) ) { t->altsp = cur->altsp; t->altsz = cur->altsz; t->altfl = cur->altfl; }
     i32 id = t->tid; if (fl & 0x100000) PUT(ptid, id);
     if (fl & 0x200000) t->clear_tid = ctid;
-    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!mm_fault(t->p->mm, ctid, true, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
+    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!mm_fault(t->p->mm, ctid, true, false, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
     bool vf = fl & 0x4000; if (vf) { t->vfork = cur; cur->vfwait = true; }
     t->state = T_RUN; enqueue(t, true); while (vf && cur->vfwait) { cur->state = T_SLEEP; cur->intr = false; schedule(); }
     return id;

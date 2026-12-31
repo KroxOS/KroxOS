@@ -1,7 +1,13 @@
 /* Memory: page frames, small blocks, and the address space of each program. */
 #include "k.h"
 extern char _end[]; extern u64 pml4[];
-u64 mem_total, mem_free; static u32 *refs; static u64 nframes; static u32 *stackp; static u64 nstack;   /* free frames, last freed first: it is still warm */
+/* Free frames are either in a range that was never used, or on a list that runs through the frames themselves: the only table is
+   two bytes for each frame. What was freed last is given first, because it is still warm. */
+u64 mem_total, mem_free; static u16 *refs; static u64 nframes; enum { FIXED = 0xffff };      /* FIXED: not ours to count or free */
+typedef struct Free { struct Free *n, *p; } Free; static Free *flist; static struct { u64 a, e; } rg[24]; static int nrg;
+static void give(u64 p) { Free *f = P2V(p); f->n = flist; f->p = NULL; if (flist) flist->p = f; flist = f; }
+static void unlist(u64 p) { Free *f = P2V(p); if (f->p) f->p->n = f->n; else flist = f->n; if (f->n) f->n->p = f->p; }
+static void fresh(u64 a) { if (nrg && rg[nrg - 1].e == a) rg[nrg - 1].e = a + PG; else if (nrg < (int)NEL(rg)) { rg[nrg].a = a; rg[nrg++].e = a + PG; } else return; refs[a / PG] = 0; mem_free++; }
 
 typedef struct { u32 type, size; } Tag;
 typedef struct { u64 a, len; u32 type, z; } Range;
@@ -18,7 +24,7 @@ void pmm_init(u64 mb) {
     for (u32 i = 0; i < nr; i++) if (R(i)->type == 1) top = MAX(top, R(i)->a + R(i)->len);
     nframes = top / PG;
     /* the tables go into the first hole below 4 GB that is large enough */
-    u64 need = 2 * UP(nframes * 4, PG), at = 0;
+    u64 need = UP(nframes * 2, PG), at = 0;
     for (u32 i = 0; i < nr && !at; i++) {
         if (R(i)->type != 1) continue;
         u64 a = MAX(UP(R(i)->a, PG), keep), e = MIN(R(i)->a + R(i)->len, 1ul << 32);
@@ -26,38 +32,42 @@ void pmm_init(u64 mb) {
         if (a + need <= e) at = a;
     }
     if (!at) panic("There is not enough memory to start.");
-    refs = P2V(at); stackp = P2V(at + UP(nframes * 4, PG)); memset(refs, 0xff, nframes * 4);      /* ff: not ours to give or free */
-    for (u32 i = nr; i-- > 0;) {
+    refs = P2V(at); memset(refs, 0xff, nframes * 2);
+    for (u32 i = 0; i < nr; i++) {
         if (R(i)->type != 1) continue;
         for (u64 a = UP(MAX(R(i)->a, 1ul << 20), PG); a + PG <= R(i)->a + R(i)->len; a += PG) {
             bool used = a < keep || (a >= at && a < at + need); for (int m = 0; m < nm; m++) used |= a >= mods[m][0] && a < mods[m][1];
             mem_total++; if (used || a >= (1ul << 32)) continue;
-            refs[a / PG] = 0; stackp[nstack++] = (u32)(a / PG);
+            fresh(a);
         }
     }
-    mem_free = nstack;
     /* everything above 4 GB becomes visible, 2 MB at a time */
     for (u64 a = 1ul << 32; a < UP(top, 2ul << 20); a += 2ul << 20) { u64 v = a + PHYS; u64 *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); pd[v >> 21 & 511] = a | 0x83; }
-    for (u32 i = 0; i < nr; i++) if (R(i)->type == 1) for (u64 a = MAX(UP(R(i)->a, PG), 1ul << 32); a + PG <= R(i)->a + R(i)->len; a += PG) { refs[a / PG] = 0; stackp[nstack++] = (u32)(a / PG); mem_free++; }
+    for (u32 i = 0; i < nr; i++) if (R(i)->type == 1) for (u64 a = MAX(UP(R(i)->a, PG), 1ul << 32); a + PG <= R(i)->a + R(i)->len; a += PG) fresh(a);
     pml4[0] = 0;
     for (int i = 256; i < 512; i++) if (!(pml4[i] & 1)) pml4[i] = pallocz() | 3;                    /* shared by every address space from now on */
     /* PAT entry 1: write combining, for the screen */
     wrmsr(0x277, (rdmsr(0x277) & ~0xff00ul) | 0x0100);
 }
-u64 palloc(void) { if (unlikely(!nstack)) panic("Out of memory. Close programs earlier, or give the machine more RAM."); u64 p = (u64)stackp[--nstack] * PG; refs[p / PG] = 1; mem_free--; return p; }
+u64 palloc(void) {
+    u64 p = 0; if (flist) { p = V2P(flist); unlist(p); } else for (int i = nrg; i-- > 0 && !p;) if (rg[i].a < rg[i].e) { rg[i].e -= PG; p = rg[i].e; }
+    if (unlikely(!p)) panic("Out of memory. Close programs earlier, or give the machine more RAM.");
+    refs[p / PG] = 1; mem_free--; return p;
+}
 u64 pallocz(void) { u64 p = palloc(); void *d = P2V(p); u64 n = 512; __asm__ volatile("rep stosq" : "+D"(d), "+c"(n) : "a"(0) : "memory"); return p; }
-void pref(u64 p) { if (p / PG < nframes && refs[p / PG] != ~0u) refs[p / PG]++; }
-u32 pcount(u64 p) { return p / PG < nframes ? refs[p / PG] : ~0u; }
-void pput(u64 p) { p = DOWN(p, PG); u64 i = p / PG; if (i >= nframes || refs[i] == ~0u) return; if (!refs[i]) panic("page %lx freed twice", p); if (!--refs[i]) { stackp[nstack++] = (u32)i; mem_free++; } }
+void pref(u64 p) { if (p / PG < nframes && refs[p / PG] < FIXED) refs[p / PG]++; }     /* one that reaches the end of the scale stays for good */
+u32 pcount(u64 p) { return p / PG < nframes && refs[p / PG] != FIXED ? refs[p / PG] : ~0u; }
+void pput(u64 p) { p = DOWN(p, PG); u64 i = p / PG; if (i >= nframes || refs[i] == FIXED) return; if (!refs[i]) panic("page %lx freed twice", p); if (!--refs[i]) { give(p); mem_free++; } }
 /* What GRUB loaded and is no longer needed. */
-void pmm_give(u64 p, u64 len) { for (u64 i = p / PG; i < UP(p + len, PG) / PG; i++) if (i < nframes && refs[i] == ~0u) { refs[i] = 0; stackp[nstack++] = (u32)i; mem_free++; } }
-/* n frames in a row, for large blocks. Searches the reference table. */
+void pmm_give(u64 p, u64 len) { for (u64 i = p / PG; i < UP(p + len, PG) / PG; i++) if (i < nframes && refs[i] == FIXED) { refs[i] = 0; give(i * PG); mem_free++; } }
+/* n frames in a row, for large blocks: from a range that was never used, else by searching the table. */
 u64 pcontig(u32 n) {
+    for (int i = 0; i < nrg; i++) if (rg[i].e - rg[i].a >= n * PG) { u64 p = rg[i].a; rg[i].a += n * PG; for (u32 k = 0; k < n; k++) refs[p / PG + k] = 1; mem_free -= n; return p; }
+    for (int i = 0; i < nrg; i++) for (; rg[i].a < rg[i].e; rg[i].a += PG) give(rg[i].a);      /* the rests are small: from now on all are on the list */
     static u64 from = 256; for (int pass = 0; pass < 3; pass++) {
         if (pass == 2) img_drop(~0ul);
-       
         u32 run = 0; for (u64 i = pass ? 256 : from; i < nframes; i++) { run = refs[i] ? 0 : run + 1; if (run < n) continue;
-            u64 a = i + 1 - n; from = i + 1; u64 w = 0; for (u64 k = 0; k < nstack; k++) { u64 f = stackp[k]; if (f < a || f > i) stackp[w++] = stackp[k]; } nstack = w; for (u64 k = a; k <= i; k++) refs[k] = 1; mem_free -= n; return a * PG; } }
+            u64 a = i + 1 - n; from = i + 1; for (u64 k = a; k <= i; k++) { unlist(k * PG); refs[k] = 1; } mem_free -= n; return a * PG; } }
     panic("Out of memory in a row (%u pages)", n);
 }
 
@@ -102,7 +112,8 @@ static void removev(Mm *m, int i) { if (m->v[i].n) node_put(m->v[i].n); memmove(
 static void split(Mm *m, u64 a) { int i = find(m, a); if (i >= m->nv || m->v[i].a >= a) return; Vma r = m->v[i]; m->v[i].e = a; r.off += a - r.a; if (r.phys) r.phys += a - r.a; r.a = a; if (r.n) node_get(r.n); insert(m, i + 1, r); }
 
 /* Walks the present entries of a range; skips whole empty tables. */
-static void clear(Mm *m, u64 a, u64 e) {
+/* spread: nobody else knows this address space any more, so a long end gives way to others now and then */
+static void clear(Mm *m, u64 a, u64 e, bool spread) {
     bool many = e - a > 64 * PG; u64 *top = P2V(m->cr3);
     while (a < e) {
         u64 x = top[a >> 39 & 511]; if (!(x & 1)) { a = DOWN(a + (1ul << 39), 1ul << 39); continue; }
@@ -110,13 +121,14 @@ static void clear(Mm *m, u64 a, u64 e) {
         x = ((u64 *)P2V(ADDR(x)))[a >> 21 & 511]; if (!(x & 1)) { a = DOWN(a + (1ul << 21), 1ul << 21); continue; }
         u64 *t = P2V(ADDR(x)), end = MIN(e, DOWN(a + (1ul << 21), 1ul << 21));
         for (; a < end; a += PG) { u64 *p = &t[a >> 12 & 511]; if (*p & 1) { if (!(*p & PTE_DEV)) pput(ADDR(*p)); m->rss--; *p = 0; if (!many && m->cr3 == active) inv(a); } }
+        if (many && spread) { if (m->cr3 == active) reload(); breathe(); }
     }
     if (many && m->cr3 == active) reload();
 }
 i64 mm_unmap(Mm *m, u64 a, u64 len) {
     if (a & (PG - 1) || !len || a >= USER_END || len > USER_END - a) return -EINVAL;
     u64 e = a + UP(len, PG); split(m, a); split(m, e); int i = find(m, a); while (i < m->nv && m->v[i].a < e) removev(m, i);
-    clear(m, a, e); return 0;
+    clear(m, a, e, false); return 0;
 }
 static bool joins(const Vma *a, const Vma *b) { return a->e == b->a && a->prot == b->prot && a->flags == b->flags && a->n == b->n && !a->phys && !b->phys && (!a->n || a->off + (a->e - a->a) == b->off); }
 i64 mm_map(Mm *m, u64 a, u64 len, u32 prot, u32 fl, Node *n, u64 off, u64 phys) {
@@ -170,7 +182,7 @@ static bool short_of_memory(Mm *m) {
     return mem_free < 256;
 }
 /* A page is missing or may not be written. 0: fixed; else the signal to send. */
-int mm_fault(Mm *m, u64 a, bool write, bool exec) {
+int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
     a = DOWN(a, PG); Vma *v = vma_at(m, a);
     if (!v) { int i = find(m, a); if (i < m->nv && m->v[i].flags & MAP_GROWSDOWN && a >= m->stack_lo && (i == 0 || m->v[i - 1].e <= a)) { m->v[i].a = a; v = &m->v[i]; } else return SIGSEGV; }
     if ((write && !(v->prot & PROT_W)) || (exec && !(v->prot & PROT_X)) || !(v->prot & 7)) return SIGSEGV;
@@ -187,7 +199,9 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec) {
     if (v->phys) { *p = (v->phys + (a - v->a)) | 7 | 8 | nx | PTE_DEV; m->rss++; return 0; }
     if (!v->n) { *p = pallocz() | 5 | (v->prot & PROT_W ? PTE_W : 0) | nx; m->rss++; return 0; }
     u64 idx = (a - v->a + v->off) / PG; if (idx * PG >= UP(v->n->size, PG)) return SIGBUS;
-    u64 f = node_page(v->n, idx, shared && write); if (!f && write && !shared) f = 0;
+    if (may_sleep && node_img(v->n, idx) && !img_has(v->n->base + idx)) { /* from the disc: others run meanwhile, and then the program tries again */
+        Node *n = node_get(v->n); img_fetch(n->base + idx, n->base, n->base + UP(n->basesz, PG) / PG); node_put(n); return 0; }
+    u64 f = node_page(v->n, idx, shared && write);
     if (write && !shared) { u64 n; if (f) { n = palloc(); memcpy(P2V(n), P2V(f), PG); } else n = pallocz(); *p = n | 7 | nx; m->rss++; return 0; }
     if (!f) { f = node_page(v->n, idx, true); if (!f) return SIGBUS; }
     pref(f); *p = f | 5 | nx | (shared && write ? PTE_W : 0) | (node_img(v->n, idx) ? PTE_IMG : 0); m->rss++;
@@ -212,7 +226,7 @@ Mm *mm_fork(Mm *o) {
 }
 void mm_put(Mm *m) {
     if (!m || --m->ref) return;
-    for (int i = 0; i < m->nv; i++) { clear(m, m->v[i].a, m->v[i].e); if (m->v[i].n) node_put(m->v[i].n); }
+    for (int i = 0; i < m->nv; i++) { clear(m, m->v[i].a, m->v[i].e, true); if (m->v[i].n) node_put(m->v[i].n); }
     u64 *a = P2V(m->cr3); for (int i = 0; i < 256; i++) if (a[i] & 1) { u64 *b = P2V(ADDR(a[i])); for (int j = 0; j < 512; j++) if (b[j] & 1) { u64 *c = P2V(ADDR(b[j])); for (int k = 0; k < 512; k++) if (c[k] & 1) pput(ADDR(c[k])); pput(ADDR(b[j])); } pput(ADDR(a[i])); }
     if (active == m->cr3) mm_use(NULL);
     pput(m->cr3); kfree(m->v); kfree(m);

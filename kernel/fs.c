@@ -36,6 +36,8 @@ i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
     len = MIN(len, n->size - off); size_t done = 0;
     while (done < len) { u64 i = (off + done) / PG, o = (off + done) % PG; static const u8 zero[PG];
         if (unlikely(mem_free < 4096)) mem_want(4096);
+        if (!(i & 15) || !done) breathe();
+        if (node_img(n, i) && !img_has(n->base + i)) { img_fetch(n->base + i, n->base, n->base + UP(n->basesz, PG) / PG); if (off + done >= n->size) break; }
         u64 p = node_page(n, i, false), k = MIN(PG - o, len - done); const void *s = p ? (u8 *)P2V(p) + o : zero; int bad = 0;
         if (p) pref(p);                                                        /* held: copying may need memory, and then pages are dropped */
         if (user) bad = copy_out((u8 *)to + done, s, k); else memcpy((u8 *)to + done, s, k);
@@ -46,7 +48,7 @@ i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
 }
 i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
     size_t done = 0; if (n->seals & 8) return -EPERM;
-    while (done < len) { if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
+    while (done < len) { if (!(done & 0xffff)) breathe(); if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
         done += k; if (off + done > n->size) n->size = off + done; }
     n->mt = n->ct = wall(); return (i64)done;

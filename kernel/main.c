@@ -6,7 +6,7 @@ u64 percpu[4];                                              /* 0: kernel stack, 
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
 static struct __attribute__((packed)) { u32 z; u64 rsp0, rsp1, rsp2, z1, ist[7], z2; u16 z3, io; } tss;
 static u64 gdt[8]; static u8 ist_stack[8192] __attribute__((aligned(16)));
-u32 fpu_size = 512; static bool have_xsave; static u64 xmask;
+u32 fpu_size = 512; static bool have_xsave, have_opt; static u64 xmask;
 
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
 static u64 read_rtc(void) {
@@ -24,11 +24,25 @@ void time_init(void) {
     tsc_khz = (b - a) / 50; if (!tsc_khz) tsc_khz = 1000000; tsc_mul = (1000000ul << 32) / tsc_khz; tsc0 = rdtsc(); boot_real = read_rtc() * SEC;
     u32 div = 1193182 / 250; outb(0x43, 0x34); outb(0x40, (u8)div); outb(0x40, (u8)(div >> 8));  /* 250 ticks a second */
 }
+/* The clock of the processor itself (local APIC), set anew for each next moment. Without one, the old timer ticks 250 times a second. */
+static volatile u32 *la; static bool dl_msr; static u64 la_mul;
+#define LA(r) la[(r) / 4]
+static void clock_init(void) {
+    u32 a, b, c, d; cpuid(1, 0, &a, &b, &c, &d); if (!(d & 1 << 9)) return;
+    u64 base = rdmsr(0x1b); if (base & 1 << 10) return; wrmsr(0x1b, base | 1 << 11); extern void map_regs(u64, u64); base = DOWN(base & 0xffffff000ul, PG); map_regs(base, PG); la = P2V(base);
+    LA(0xf0) = 0x1ff; LA(0x80) = 0; LA(0x350) = 0x700; LA(0x360) = 0x400; LA(0x3e0) = 3; LA(0x320) = 1 << 16 | 0x40;
+    dl_msr = c >> 24 & 1; if (dl_msr) LA(0x320) = 2 << 17 | 0x40; else { LA(0x380) = ~0u; u64 e = rdtsc() + tsc_khz * 10; while (rdtsc() < e) {} u32 n = ~0u - LA(0x390); LA(0x380) = 0; la_mul = ((u64)n << 32) / 10000000; LA(0x320) = 0x40; }
+    outb(0x21, inb(0x21) | 1);                                                         /* the old timer is quiet from now on */
+}
+void clock_at(u64 at) {
+    if (!la) return; u64 n = now_ns(), ns = at > n ? at - n : 0;
+    if (dl_msr) wrmsr(0x6e0, rdtsc() + MAX(ns * (tsc_khz / 1000) / 1000, 200ul)); else LA(0x380) = (u32)MIN(MAX(ns * la_mul >> 32, 1ul), 0xfffffffful);
+}
 static void fpu_init(void) {
     u32 a, b, c, d; cpuid(1, 0, &a, &b, &c, &d);
-    if (c & 1 << 26) { u64 r; __asm__ volatile("mov %%cr4,%0" : "=r"(r)); r |= 1 << 18; __asm__ volatile("mov %0,%%cr4" : : "r"(r)); cpuid(13, 0, &a, &b, &c, &d); xmask = a & 0xe7; __asm__ volatile("xsetbv" : : "c"(0), "a"((u32)xmask), "d"(0)); cpuid(13, 0, &a, &b, &c, &d); fpu_size = MAX(b, 576u); have_xsave = true; }
+    if (c & 1 << 26) { u64 r; __asm__ volatile("mov %%cr4,%0" : "=r"(r)); r |= 1 << 18; __asm__ volatile("mov %0,%%cr4" : : "r"(r)); cpuid(13, 0, &a, &b, &c, &d); xmask = a & 0xe7; __asm__ volatile("xsetbv" : : "c"(0), "a"((u32)xmask), "d"(0)); cpuid(13, 0, &a, &b, &c, &d); fpu_size = MAX(b, 576u); have_xsave = true; cpuid(13, 1, &a, &b, &c, &d); have_opt = a & 1; }
 }
-void fpu_save(Thread *t) { if (have_xsave) __asm__ volatile("xsave (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else __asm__ volatile("fxsave (%0)" : : "r"(t->fpu) : "memory"); }
+void fpu_save(Thread *t) { if (have_opt) __asm__ volatile("xsaveopt (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else if (have_xsave) __asm__ volatile("xsave (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else __asm__ volatile("fxsave (%0)" : : "r"(t->fpu) : "memory"); }
 void fpu_load(Thread *t) { if (have_xsave) __asm__ volatile("xrstor (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else __asm__ volatile("fxrstor (%0)" : : "r"(t->fpu) : "memory"); }
 
 void net_irq(int);
@@ -38,11 +52,13 @@ void trap_c(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
     if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
-        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: net_irq((int)n - 32); break; } return;
+        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
+    if (n == 0x40) { LA(0xb0) = 0; tick(r); if (user && resched) schedule(); return; }
+    if (n == 0xff) return;
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
     if (n == 14 && a < USER_END && cur && cur->p->mm) {
-        extern u64 pf_n, pf_t; u64 t0 = rdtsc(); int s = mm_fault(cur->p->mm, a, r->err & 2, r->err & 16); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { pf_n++; pf_t += rdtsc() - t0; } if (!s) return;
+        extern u64 pf_n, pf_t; u64 t0 = rdtsc(); int s = mm_fault(cur->p->mm, a, r->err & 2, r->err & 16, user); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { pf_n++; pf_t += rdtsc() - t0; } if (!s) return;
         if (user) { sig_fault(s, 1, a); return; }
     }
     if (!user && n == 14 && ((r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) || (r->rip >= (u64)ustr && r->rip < (u64)ustr_end))) { r->rip = (u64)ucopy_bad; return; }
@@ -75,8 +91,8 @@ void kmain(u32 mb) {
         if (t[0] == 3) { if (!img) { img = P2V((u64)t[2]); len = t[3] - t[2]; } else if (!img2) { img2 = P2V((u64)t[2]); len2 = t[3] - t[2]; } }
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
-    traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init();
-    kprintf("\033[1;31mKrox\033[0m kernel 0.4.1, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
+    traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); clock_init();
+    kprintf("\033[1;31mKrox\033[0m kernel 0.5, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
