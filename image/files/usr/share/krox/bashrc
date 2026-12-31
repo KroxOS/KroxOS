@@ -1,0 +1,19 @@
+# The shell of krox-term: your own ~/.bashrc first, then the words of KroxOS and their completion.
+[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc; [ -f ~/.bashrc ] && . ~/.bashrc
+HISTSIZE=20000; HISTFILESIZE=50000; HISTCONTROL=ignoreboth:erasedups; shopt -s histappend checkwinsize cdspell autocd 2>/dev/null
+alias ls='ls --color=auto' grep='grep --color=auto' ll='ls -lh --color=auto'
+PS1='\[\e[31m\]\u\[\e[90m\]@\h \[\e[0;1m\]\w\[\e[0m\] $(s=$?; [ $s = 0 ] || printf "\[\e[31m\]%s " $s)\[\e[31m\]❯\[\e[0m\] '
+PROMPT_COMMAND='history -a; printf "\e]0;%s\a" "${PWD/#$HOME/\~}"'
+[ -n "${KROX_GHOST:-}" ] && PS1="\[\e[35m\](hayalet)\[\e[0m\] $PS1"
+bind 'set show-all-if-ambiguous on' 'set completion-ignore-case on' 'set colored-stats on' 2>/dev/null; bind '"\e[A": history-search-backward' 2>/dev/null; bind '"\e[B": history-search-forward' 2>/dev/null
+_krox() {
+    local c=${COMP_WORDS[COMP_CWORD]} w=${COMP_WORDS[0]##*/} l=
+    case $w in
+    freeze|thaw|limit) if [ "$w" = limit ] && [ $COMP_CWORD -gt 1 ]; then case ${COMP_WORDS[COMP_CWORD-1]} in --net) l="on off" ;; --ram) l="100 200 500 1000 off" ;; --cpu) l="5 10 25 50 off" ;; *) l="--ram --cpu --net" ;; esac; else l=$(ps -u "$(id -u)" -o comm= | sort -u | grep -vE '^(ps|sort|grep|bash|sh|krox-(wm|bar|comp|guard)|Xorg)$'); fi ;;
+    ghost) if [ $COMP_CWORD = 1 ]; then l="brave dosyalar terminal $(compgen -c -- "$c" | head -200)"; else COMPREPLY=($(compgen -f -- "$c")); return; fi ;;
+    snapshot) case ${COMP_WORDS[1]} in rollback|delete) if [ $COMP_CWORD = 2 ]; then l=$(krox-snap list 2>/dev/null | cut -f1); else l=all; fi ;; *) l="create list rollback delete" ;; esac ;;
+    crash-test) [ $COMP_CWORD = 1 ] && l="compositor windows shell files guard" || l=hang ;;
+    krox-app) [ $COMP_CWORD = 1 ] && l="list run install remove info" || l=$(krox-app list 2>/dev/null | cut -f1) ;;
+    esac; COMPREPLY=($(compgen -W "$l" -- "$c"))
+}
+complete -F _krox freeze thaw limit ghost snapshot crash-test krox-app
