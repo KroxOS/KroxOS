@@ -1,6 +1,6 @@
 # The Krox kernel
 Written from scratch, no Linux code. x86_64, one processor, started by GRUB (multiboot2) with BIOS or UEFI.
-It answers the same calls as Linux, so ready-made programs run on it unchanged: the X server, our desktop, and Wine for 64-bit Windows programs.
+It has its own TCP/IP and runs the Brave browser. It answers the same calls as Linux, so ready-made programs run on it unchanged: the X server, our desktop, and Wine for 64-bit Windows programs.
 
 It has no disk driver at all: it lives in RAM and cannot write to a disk.
 
@@ -12,8 +12,13 @@ It has no disk driver at all: it lives in RAM and cannot write to a disk.
 | fs.c, mkimg.py | files, and the packer of the system image |
 | dev.c | screen, terminals, keyboard, mouse |
 | ipc.c | pipes, sockets, epoll, futex, timers |
+| net.c | network cards (virtio, Intel e1000/e1000e), ARP, IP, UDP, TCP, DHCP |
 | procfs.c, sys.c | /proc, and the table of calls |
 
-Missing: network cards, sound, USB devices, graphics cards, more than one processor, 32-bit programs, disks.
+Missing: Wi-Fi, IPv6, sound, USB devices, graphics cards, more than one processor, 32-bit programs, disks.
 
 Build: `make kernel`, then `image/42-kernel-image.sh` packs the system for it.
+
+Brave runs without its sandbox here, because the kernel has no namespaces or seccomp yet. Do not use it for accounts that matter.
+
+Test options for the start line: `serial`, `text`, `netdrop=N` (loses one packet in N), `errs=1` (shows failing calls), `trace=NAME`.
