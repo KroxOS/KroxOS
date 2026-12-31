@@ -33,6 +33,9 @@ usr/bin/date
 usr/bin/sleep
 usr/bin/echo
 usr/bin/env
+usr/bin/nice
+usr/bin/renice
+usr/lib/x86_64-linux-gnu/libxcb-present.so.0
 usr/bin/id
 usr/bin/groups
 usr/bin/hostname

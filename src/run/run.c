@@ -9,7 +9,9 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/prctl.h>
 #include "../apps/theme.h"
+#include <gdk/gdkx.h>
 #include "pe.h"
 
 static void explain(const char *head, const char *text) {
@@ -53,25 +55,28 @@ static int count_windows(void) {
     if (!gdk_property_get(gdk_get_default_root_window(), gdk_atom_intern("_NET_CLIENT_LIST", FALSE), GDK_NONE, 0, 4096, FALSE, &t, &f, &n, &v)) return 0;
     g_free(v); return n;
 }
-static gboolean toast_tick(gpointer left) {
-    int *l = left, n = count_windows();
-    if (n > toast_windows || getppid() == 1 || --*l <= 0) { gtk_main_quit(); return FALSE; }
-    toast_windows = n; return TRUE;
+/* The window list changes when the program's window is there: the X server says so. */
+static GdkFilterReturn on_root(GdkXEvent *x, GdkEvent *e, gpointer u) {
+    (void)e; (void)u; XEvent *v = x; if (v->type == PropertyNotify && v->xproperty.atom == gdk_x11_get_xatom_by_name("_NET_CLIENT_LIST")) { int n = count_windows(); if (n > toast_windows) gtk_main_quit(); toast_windows = n; }
+    return GDK_FILTER_CONTINUE;
 }
+static gboolean toast_over(gpointer u) { (void)u; gtk_main_quit(); return FALSE; }
 static int toast(const char *name) {
     if (!gtk_init_check(NULL, NULL)) return 0;
-    krox_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf(T("Opening %s"), name); int left = 360;
+    krox_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf(T("Opening %s"), name);
     l = gtk_label_new(t); g_free(t); gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE); gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
     gtk_container_set_border_width(GTK_CONTAINER(w), 16); gtk_container_add(GTK_CONTAINER(w), l);
     GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default()); if (!m) m = gdk_display_get_monitor(gdk_display_get_default(), 0);
     GdkRectangle r = { 0, 0, 800, 600 }; if (m) gdk_monitor_get_geometry(m, &r);
     GtkRequisition q; gtk_widget_show_all(l); gtk_widget_get_preferred_size(w, NULL, &q);
     gtk_window_move(GTK_WINDOW(w), r.x + (r.width - q.width) / 2, r.y + r.height - 110);
-    toast_windows = count_windows(); gtk_widget_show_all(w); g_timeout_add(250, toast_tick, &left); gtk_main(); return 0;
+    toast_windows = count_windows(); gtk_widget_show_all(w); prctl(PR_SET_PDEATHSIG, SIGTERM); if (getppid() == 1) return 0;
+    GdkWindow *rw = gdk_get_default_root_window(); gdk_window_set_events(rw, gdk_window_get_events(rw) | GDK_PROPERTY_CHANGE_MASK); gdk_window_add_filter(rw, on_root, NULL); g_timeout_add_seconds(90, toast_over, NULL); gtk_main(); return 0;
 }
 
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 
+static int gone[2]; static void child_gone(int s) { (void)s; int e = errno; if (write(gone[1], "x", 1) < 0) {} errno = e; }
 int main(int argc, char **argv) {
     if (argc == 3 && !strcmp(argv[1], "--toast")) return toast(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "--check")) {     /* for the tests */
@@ -112,7 +117,8 @@ int main(int argc, char **argv) {
     g_setenv("WINEDLLOVERRIDES", ov, TRUE); g_setenv("WINEDEBUG", "fixme-all", FALSE); g_setenv("DXVK_LOG_LEVEL", "none", FALSE); g_setenv("DXVK_LOG_PATH", "none", FALSE);
     if (chdir(dir)) {}
 
-    int p[2]; if (pipe2(p, O_CLOEXEC)) return 1;
+    int p[2]; if (pipe2(p, O_CLOEXEC) || pipe2(gone, O_CLOEXEC | O_NONBLOCK)) return 1;
+    struct sigaction ca = { .sa_handler = child_gone, .sa_flags = SA_RESTART | SA_NOCLDSTOP }; sigaction(SIGCHLD, &ca, NULL);
     double t0 = now(); pid_t pid = fork();
     if (pid == 0) {
         if (!pe.console) { int z = open("/dev/null", O_RDWR); dup2(z, 0); dup2(z, 1); }
@@ -125,10 +131,13 @@ int main(int argc, char **argv) {
     }
     close(p[1]); if (pid < 0) return 1;
     /* keep the end of what Wine says; helpers of the program may hold the pipe after it ended */
-    GString *log = g_string_new(NULL); int st = 0; bool ended = false; fcntl(p[0], F_SETFL, O_NONBLOCK);
+    GString *log = g_string_new(NULL); int st = 0; bool quiet_ = false; bool ended = false; fcntl(p[0], F_SETFL, O_NONBLOCK);
     while (!ended) {
         struct pollfd f = { p[0], POLLIN, 0 }; char b[4096]; ssize_t n;
-        int pr = poll(&f, 1, 500); if (pr > 0 && (f.revents & POLLHUP) && !(f.revents & POLLIN)) usleep(200000);
+        /* sleeps until the program says something or a child ends (the pipe `gone` closes with it); nothing is asked in between */
+        struct pollfd w2[2] = { f, { gone[0], POLLIN, 0 } }; if (quiet_) w2[0].fd = -1;
+        poll(w2, 2, -1); if (w2[0].revents & POLLHUP && !(w2[0].revents & POLLIN)) quiet_ = true;
+        if (w2[1].revents) { char z[16]; while (read(gone[0], z, sizeof z) > 0) {} }
         while ((n = read(p[0], b, sizeof b)) > 0) {
             if (pe.console) { if (write(2, b, (size_t)n) < 0) {} }
             g_string_append_len(log, b, n); if (log->len > 200000) g_string_erase(log, 0, 100000);

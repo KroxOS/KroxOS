@@ -1,2 +1,2 @@
-tr=Pencereler akıcı oldu, güncelleme servisi geldi, açılış menüsü Türkçe ve 10 saniye bekliyor. Krox çekirdeği de yenilendi.
-en=Smooth windows, the update service, and a start menu that waits ten seconds. The Krox kernel is new too.
+tr=Baştan sona hızlandırma: fare ve pencereler her işin önünde, çizim ekranın ritmine bağlı, boşta işlemci uyuyor, RAM azaldı. Krox çekirdeğinin zamanlayıcısı ve disk okuması yenilendi.
+en=Faster all through: the mouse and windows go before all other work, drawing follows the screen, the processor sleeps when idle, less RAM. The Krox kernel has a new scheduler and disc reading.

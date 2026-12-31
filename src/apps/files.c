@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <sys/utsname.h>
 #include "theme.h"
 
 enum { C_ICON, C_NAME, C_SIZE, C_DATE, C_PATH, C_BYTES, C_TIME, C_DIR, NCOL };
@@ -235,6 +236,15 @@ static void got_disks(gboolean ok, const char *out, gpointer u) {
     g_strfreev(ln);
 }
 static gboolean disks(gpointer u) { (void)u; const char *a[] = { "lsblk", "-P", "-o", "PATH,KNAME,PKNAME,LABEL,FSTYPE,SIZE,MOUNTPOINT,TRAN", NULL }; run(got_disks, NULL, a); return TRUE; }
+/* The kernel tells when a disk comes, goes or is opened: a device appears in /dev, or the list of mounts changes. Nothing is asked in between. */
+static guint soon; static gboolean disks_later(gpointer u) { (void)u; soon = 0; disks(NULL); return FALSE; }
+static void disks_soon(void) { if (!soon) soon = g_timeout_add(400, disks_later, NULL); }
+static void on_dev(GFileMonitor *m, GFile *f, GFile *g, GFileMonitorEvent e, gpointer u) { (void)m; (void)g; (void)u; if (e != G_FILE_MONITOR_EVENT_CREATED && e != G_FILE_MONITOR_EVENT_DELETED) return; char *b = g_file_get_basename(f); if (b && (g_str_has_prefix(b, "sd") || g_str_has_prefix(b, "vd") || g_str_has_prefix(b, "nvme") || g_str_has_prefix(b, "mmcblk") || g_str_has_prefix(b, "sr"))) disks_soon(); g_free(b); }
+static gboolean on_mounts(GIOChannel *c, GIOCondition k, gpointer u) { (void)u; (void)k; char b[4096]; gsize n; g_io_channel_seek_position(c, 0, G_SEEK_SET, NULL); while (g_io_channel_read_chars(c, b, sizeof b, &n, NULL) == G_IO_STATUS_NORMAL && n) {} disks_soon(); return TRUE; }
+static void watch_disks(void) {
+    GFile *f = g_file_new_for_path("/dev"); GFileMonitor *m = g_file_monitor_directory(f, G_FILE_MONITOR_NONE, NULL, NULL); if (m) g_signal_connect(m, "changed", G_CALLBACK(on_dev), NULL); g_object_unref(f);
+    struct utsname un; if (uname(&un) || strcmp(un.sysname, "Linux")) return; GIOChannel *c = g_io_channel_new_file("/proc/self/mounts", "r", NULL); if (!c) return; g_io_channel_set_encoding(c, NULL, NULL); g_io_channel_set_buffered(c, FALSE); g_io_add_watch(c, G_IO_PRI | G_IO_ERR, on_mounts, NULL);
+}
 static void mounted(gboolean ok, const char *out, gpointer u) {
     (void)u; const char *at = ok ? strstr(out, " at ") : NULL;
     if (at) { char *p = g_strchomp(g_strdup(at + 4)); size_t l = strlen(p); if (l && p[l - 1] == '.' && !g_file_test(p, G_FILE_TEST_IS_DIR)) p[l - 1] = 0; go(p, TRUE); g_free(p); disks(NULL); }
@@ -331,5 +341,5 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && !strcmp(argv[1], "--open")) argv[1] = argv[2];
     gtk_widget_show_all(win); go(hm, FALSE); if (argc > 1 && g_file_test(argv[1], G_FILE_TEST_IS_DIR)) go(argv[1], FALSE);
-    gtk_widget_grab_focus(tree); disks(NULL); g_timeout_add_seconds(3, disks, NULL); gtk_main(); return 0;
+    gtk_widget_grab_focus(tree); disks(NULL); watch_disks(); gtk_main(); return 0;
 }

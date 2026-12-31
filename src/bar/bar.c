@@ -17,6 +17,7 @@
 #include <locale.h>
 #include <math.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +42,7 @@ static Win wins[MAXWIN]; static int nwin; static Window active;
 static App apps[MAXAPP]; static int napp, shown[MAXAPP], nshown, sel, scroll;
 static Cell cells[16]; static int ncell; static int hover;
 static bool open_; static char query[64]; static int lh;
-static int volume = -1, volfd = -1; static pid_t volpid; static char volbuf[128]; static size_t vollen; static bool muted;
+static bool sound; static int volume = -1, volfd = -1; static pid_t volpid; static char volbuf[128]; static size_t vollen; static bool muted;
 static char confirm_; static volatile sig_atomic_t quit;
 static Atom a_list, a_active, a_name, a_utf8, a_state, a_hidden, a_attn, a_skip, a_launch, a_close, a_type, a_dock, a_strut, a_strutp, a_change, a_look, a_geo, a_icon, a_desktop, a_xroot;
 
@@ -50,7 +51,7 @@ static void on_term(int s) { (void)s; quit = 1; }
 
 static void spawn(const char *cmd) {
     if (fork() == 0) {
-        close(ConnectionNumber(d)); setsid(); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL);
+        close(ConnectionNumber(d)); setsid(); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         const char *home = getenv("HOME"); if (home && chdir(home)) {}
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL); _exit(127);
     }
@@ -130,7 +131,7 @@ static int net_state(void) { /* 0 off, 1 cable, 2 wifi */
 static void vol_ask(void) {
     int p[2]; if (volfd >= 0 || pipe2(p, O_CLOEXEC | O_NONBLOCK)) return;
     volpid = fork();
-    if (volpid == 0) { dup2(p[1], 1); execlp("timeout", "timeout", "3", "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", (char *)NULL); _exit(127); }
+    if (volpid == 0) { dup2(p[1], 1); setpriority(PRIO_PROCESS, 0, 0); alarm(3); execlp("wpctl", "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@", (char *)NULL); _exit(127); }
     close(p[1]); volfd = p[0]; vollen = 0;
 }
 static bool vol_read(void) {
@@ -255,9 +256,19 @@ static double cell(cairo_t *k, double right, const char *big, const char *small,
     ui_text(k, big, x + 13 + tw, BARH / 2.0, 0, 16, 600, c);
     add_cell(x, right, id); return x;
 }
+/* What the bar tells about the machine. It is read now and then, and the bar is drawn again only when something in it changed. */
+static struct { char clock[64], day[32]; int bat, net, ram; bool upd; } fact;
+static bool look_around(void) {
+    __typeof__(fact) n = { 0 }; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm); strftime(n.clock, sizeof n.clock, "%H:%M", &tm); strftime(n.day, sizeof n.day, "%a %d %b", &tm);
+    if (krox_lang) { static const char *gn[] = { "Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt" }, *ay[] = { "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara" }; snprintf(n.day, sizeof n.day, "%d %s %s", tm.tm_mday, ay[tm.tm_mon], gn[tm.tm_wday]); }
+    n.bat = battery(); n.net = net_state(); n.ram = ram_mb(); if (abs(n.ram - fact.ram) < 3) n.ram = fact.ram;
+    char un[64]; snprintf(un, sizeof un, "/tmp/krox-update.%d", (int)getuid()); n.upd = !access(un, F_OK);
+    bool same = !strcmp(n.clock, fact.clock) && !strcmp(n.day, fact.day) && n.bat == fact.bat && n.net == fact.net && n.ram == fact.ram && n.upd == fact.upd; if (!same) fact = n;
+    return !same;
+}
 static void draw_bar(void) {
     cairo_surface_t *s = cairo_xlib_surface_create(d, bar, DefaultVisual(d, scr), mw, BARH); cairo_t *k = cairo_create(s);
-    char b[64], b2[32]; ncell = 0;
+    char b[64]; ncell = 0;
     cairo_push_group(k);
     ui_col(k, C_BASE); cairo_paint(k); ui_col(k, C_LINE); cairo_rectangle(k, 0, 0, mw, 1); cairo_fill(k);
     /* launcher */
@@ -265,15 +276,16 @@ static void draw_bar(void) {
     ui_slab(k, 83, 0, 4, BARH); ui_cola(k, C_RED, .5); cairo_fill(k);
     ui_mark(k, 27, 12, 20); ui_col(k, C_ON); cairo_fill(k); add_cell(0, 86, C_LAUNCH);
     /* facts, right to left */
-    double r = mw - 6; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-    strftime(b, sizeof b, "%H:%M", &tm); strftime(b2, sizeof b2, "%a %d %b", &tm); if (krox_lang) { static const char *gn[] = { "Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt" }, *ay[] = { "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara" }; snprintf(b2, sizeof b2, "%d %s %s", tm.tm_mday, ay[tm.tm_mon], gn[tm.tm_wday]); } r = cell(k, r, b, b2, C_TEXT, C_CLOCK);
-    int bt = battery(); if (bt >= 0) { snprintf(b, sizeof b, "%d%%", bt); r = cell(k, r, b, "Battery", bt < 15 ? C_REDHI : C_TEXT, C_BAT); }
-    int ns = net_state(); r = cell(k, r, ns == 2 ? "Wi-Fi" : ns ? "Online" : "Offline", NULL, ns ? C_TEXT : C_MUTED, C_NET);
+    double r = mw - 6; r = cell(k, r, fact.clock, fact.day, C_TEXT, C_CLOCK);
+    int bt = fact.bat; if (bt >= 0) { snprintf(b, sizeof b, "%d%%", bt); r = cell(k, r, b, "Battery", bt < 15 ? C_REDHI : C_TEXT, C_BAT); }
+    int ns = fact.net; r = cell(k, r, ns == 2 ? "Wi-Fi" : ns ? "Online" : "Offline", NULL, ns ? C_TEXT : C_MUTED, C_NET);
+    /* the sound server starts with the first sound, or when a hand comes near the bar; until then there is no number to show */
+    if (volume < 0 && sound) r = cell(k, r, T("Sound"), "", C_MUTED, C_VOL);
     if (volume >= 0) { snprintf(b, sizeof b, muted ? "Muted" : "%d%%", volume); r = cell(k, r, b, "Sound", muted ? C_MUTED : C_TEXT, C_VOL); }
-    snprintf(b, sizeof b, "%d MB", ram_mb()); r = cell(k, r, b, "RAM", C_TEXT, C_RAM);
+    snprintf(b, sizeof b, "%d MB", fact.ram); r = cell(k, r, b, "RAM", C_TEXT, C_RAM);
     XkbStateRec st; memset(&st, 0, sizeof st); XkbGetState(d, XkbUseCoreKbd, &st);
     r = cell(k, r, st.group ? "US" : "TR", NULL, C_TEXT, C_LAYOUT);
-    { char un[64]; snprintf(un, sizeof un, "/tmp/krox-update.%d", (int)getuid()); if (!access(un, F_OK)) r = cell(k, r, "Update ready", NULL, C_REDHI, C_UPD); }
+    if (fact.upd) r = cell(k, r, "Update ready", NULL, C_REDHI, C_UPD);
     /* always there: files, web, terminal */
     double x = 100; for (int i = 0; i < NPIN; i++) { App *a = app_file(pins[i]); if (!a) continue; if (hover == C_PIN + i) { ui_slab(k, x - 7, 1, 44, BARH - 1); ui_col(k, C_RAISED); cairo_fill(k); } put_icon(k, icon(a->icon, 26), x + 9, BARH / 2.0, 1); add_cell(x, x + 44, C_PIN + i); x += 44; }
     ui_slab(k, x + 4, 11, 1, BARH - 22); ui_col(k, C_LINE); cairo_fill(k); x += 10;
@@ -509,7 +521,7 @@ int main(void) {
     setlocale(LC_ALL, ""); ui_load();
     if (!(d = XOpenDisplay(NULL))) { fputs("krox-bar: no display\n", stderr); return 1; }
     fcntl(ConnectionNumber(d), F_SETFD, FD_CLOEXEC);
-    XSetErrorHandler(on_xerror); signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+    XSetErrorHandler(on_xerror); signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN); setpriority(PRIO_PROCESS, 0, -5);
     struct sigaction sa = { .sa_handler = on_term }; sigaction(SIGTERM, &sa, NULL);
     scr = DefaultScreen(d); root = RootWindow(d, scr);
 #define AT(v, n) v = XInternAtom(d, n, False)
@@ -528,7 +540,7 @@ int main(void) {
     XSetWindowAttributes a = { .override_redirect = True }; XChangeWindowAttributes(d, menu, CWOverrideRedirect, &a);
     XSelectInput(d, bar, ExposureMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask); XSelectInput(d, menu, ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask);
     XChangeProperty(d, bar, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
-    XStoreName(d, bar, "KroxBar"); arrange(); XMapWindow(d, desk); XMapWindow(d, bar); read_wins(); vol_ask();
+    XStoreName(d, bar, "KroxBar"); arrange(); XMapWindow(d, desk); XMapWindow(d, bar); read_wins(); look_around(); sound = !access("/usr/bin/wpctl", X_OK);
     long tick = 0; bool dirty = true;
     while (!quit) {
         while (XPending(d)) {
@@ -536,12 +548,13 @@ int main(void) {
             if (e.type == Expose) { if (e.xexpose.window == menu) { if (open_) draw_menu(); } else dirty = true; }
             else if (e.type == PropertyNotify) {
                 Atom p = e.xproperty.atom;
-                if (p == a_look && e.xproperty.window == root) { ui_load(); load_apps(); XSetWindowBackground(d, bar, ui_look.t->base); XSetWindowBackground(d, menu, ui_look.t->panel); paint_bg(); dirty = true; if (open_) draw_menu(); }
+                if (p == a_look && e.xproperty.window == root) { ui_load(); load_apps(); fact.clock[0] = 0; look_around(); XSetWindowBackground(d, bar, ui_look.t->base); XSetWindowBackground(d, menu, ui_look.t->panel); paint_bg(); dirty = true; if (open_) draw_menu(); }
                 if (p == a_icon) for (int i = 0; i < nwin; i++) if (wins[i].w == e.xproperty.window) { if (wins[i].icon) cairo_surface_destroy(wins[i].icon); wins[i].icon = win_icon(wins[i].w); dirty = true; }
                 if (p == a_list || p == a_active || p == a_state || p == a_name || p == XA_WM_NAME) { read_wins(); dirty = true; }
             } else if (e.type == ButtonPress) { if (open_) menu_click(&e.xbutton); else if (e.xbutton.window == bar) bar_click(&e.xbutton); else if (e.xbutton.window == desk) desk_click(&e.xbutton); }
             else if (e.type == MotionNotify) {
-                if (open_) menu_move(&e.xmotion); else if (e.xmotion.window == desk) { while (XCheckTypedWindowEvent(d, desk, MotionNotify, &e)) {} int i = desk_at(e.xmotion.x_root, e.xmotion.y_root); if (i != dhover) { int o = dhover; dhover = i; touch_item(o); touch_item(i); } } else if (e.xmotion.window == bar) { int h = at(e.xmotion.x, e.xmotion.y); if (h != hover) { hover = h; dirty = true; } }
+                if (open_) menu_move(&e.xmotion); else if (e.xmotion.window == desk) { while (XCheckTypedWindowEvent(d, desk, MotionNotify, &e)) {} int i = desk_at(e.xmotion.x_root, e.xmotion.y_root); if (i != dhover) { int o = dhover; dhover = i; touch_item(o); touch_item(i); } } else if (e.xmotion.window == bar) { static time_t asked; if (time(NULL) - asked > 3) { asked = time(NULL); vol_ask(); }      /* the volume is fresh when a hand comes near */
+                    int h = at(e.xmotion.x, e.xmotion.y); if (h != hover) { hover = h; dirty = true; } }
             } else if (e.type == LeaveNotify) { if (e.xcrossing.window == desk && dhover >= 0) { int o = dhover; dhover = -1; touch_item(o); } if (hover) { hover = 0; dirty = true; } }
             else if (e.type == KeyPress) { if (open_) menu_key(&e.xkey); }
             else if (e.type == ClientMessage) { if (e.xclient.message_type == a_launch) open_menu(); }
@@ -553,12 +566,14 @@ int main(void) {
         XFlush(d);
         if (XPending(d)) continue;
         struct pollfd f[3] = { { ConnectionNumber(d), POLLIN, 0 }, { volfd, POLLIN, 0 }, { ino, POLLIN, 0 } };
-        int r = poll(f, 3, 2000);
+        /* the next look: five seconds on, or right at the full minute for the clock */
+        struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); int left = 60000 - (int)((ts.tv_sec % 60) * 1000 + ts.tv_nsec / 1000000) + 5;
+        int r = poll(f, 3, left < 5000 ? left : 5000);
         if (f[2].revents & POLLIN) { char junk[4096]; while (read(ino, junk, sizeof junk) > 0) {} read_desk(); dsel = dhover = -1; paint_wall(); }
         if (volfd >= 0 && f[1].revents && vol_read()) dirty = true;
         if (r > 0 && (f[0].revents & (POLLHUP | POLLERR))) break;
         static time_t last; time_t now = time(NULL);
-        if (now - last >= 2) { last = now; dirty = true; if (++tick % 5 == 0) vol_ask(); }
+        if (now - last >= 4 || now / 60 != last / 60) { last = now; dirty |= look_around(); if (++tick % 12 == 0 && volume >= 0) vol_ask(); }
     }
     XCloseDisplay(d); return 0;
 }

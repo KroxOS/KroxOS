@@ -10,6 +10,7 @@
 #include <cairo-xlib.h>
 #include <errno.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@ typedef struct Client Client;
 struct Client {
     Window win, frame;          /* frame is None for docks and the desktop */
     Rect g, old;                /* client area on the root; before maximizing */
+    Rect laid; int laid_t, laid_b;   /* as it was put on the screen last */
     int type, max;
     bool full, iconic, above, deco, input, takefocus, candelete, canping, skip, hung, urgent;
     int minw, minh, maxw, maxh, incw, inch, basew, baseh;
@@ -72,7 +74,7 @@ static bool other_wm, super_alone, showing;
 static Client *tab_sel;
 static unsigned int numlock;
 
-static struct { Client *c; int mode, edge, px, py; Rect g; bool moved; } drag;
+static struct { Client *c; int mode, edge, px, py; Rect g; bool moved, want; int x, y; long long t; } drag;     /* want: the hand is at x, y and the window is not there yet */
 enum { ED_L = 1, ED_R = 2, ED_T = 4, ED_B = 8 };
 
 static long long ms(void) {
@@ -96,7 +98,7 @@ static void spawn(const char *cmd) {
     if (fork() == 0) {
         close(ConnectionNumber(d));
         setsid();
-        signal(SIGCHLD, SIG_DFL);
+        signal(SIGCHLD, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
@@ -247,11 +249,13 @@ static void draw(Client *c) {
     bool on = c == focused;
     cairo_surface_t *s = cairo_xlib_surface_create(d, c->frame, DefaultVisual(d, scr), f.w, f.h);
     cairo_t *k = cairo_create(s);
-    /* only the title strip and borders, never over the program */
-    cairo_rectangle(k, 0, 0, f.w, f.h);
-    cairo_rectangle(k, b, inset_t(c), c->g.w, c->g.h);
-    cairo_set_fill_rule(k, CAIRO_FILL_RULE_EVEN_ODD); cairo_clip(k);
-    cairo_set_fill_rule(k, CAIRO_FILL_RULE_WINDING);
+    /* the borders beside and below the program, straight on the window */
+    if (b) {
+        int it = inset_t(c); ui_col(k, C_PANEL); cairo_rectangle(k, 0, it, b, f.h - it); cairo_rectangle(k, f.w - b, it, b, f.h - it); cairo_rectangle(k, 0, f.h - b, f.w, b); cairo_fill(k);
+        ui_col(k, on ? C_RED : C_LINE); cairo_rectangle(k, 0, it, 1, f.h - it); cairo_rectangle(k, f.w - 1, it, 1, f.h - it); cairo_rectangle(k, 0, f.h - 1, f.w, 1); cairo_fill(k);
+    }
+    /* the title strip, put together out of sight: only as large as the strip itself */
+    cairo_rectangle(k, 0, 0, f.w, inset_t(c)); cairo_clip(k);
     cairo_push_group(k);
     ui_col(k, C_PANEL); cairo_paint(k);
     if (b) {
@@ -396,6 +400,9 @@ static void apply(Client *c) {
     c->g.w = imax(1, c->g.w); c->g.h = imax(1, c->g.h);
     if (managed(c)) {
         Rect f = frame_rect(c);
+        /* a window that only moves keeps its picture: nothing is laid out or drawn again */
+        bool same = c->laid.w == f.w && c->laid.h == f.h && c->laid_t == inset_t(c) && c->laid_b == inset_b(c); c->laid = f; c->laid_t = inset_t(c); c->laid_b = inset_b(c);
+        if (same) { XMoveWindow(d, c->frame, f.x, f.y); tell_config(c); return; }
         XMoveResizeWindow(d, c->frame, f.x, f.y, (unsigned)f.w, (unsigned)f.h);
         XMoveResizeWindow(d, c->win, inset_b(c), inset_t(c), (unsigned)c->g.w, (unsigned)c->g.h);
         tell_config(c); draw(c);
@@ -633,7 +640,7 @@ static void start_drag(Client *c, int mode, int edge, int rx, int ry) {
     if (c->full || (mode == H_SIZE && fixed_size(c))) return;
     if (XGrabPointer(d, root, False, ButtonReleaseMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None,
                      cursor_for(edge), CurrentTime) != GrabSuccess) return;
-    drag.c = c; drag.mode = mode; drag.edge = edge; drag.px = rx; drag.py = ry; drag.g = c->g; drag.moved = false;
+    drag.c = c; drag.mode = mode; drag.edge = edge; drag.px = rx; drag.py = ry; drag.g = c->g; drag.moved = drag.want = false;
 }
 static void do_drag(int x, int y) {
     Client *c = drag.c; int dx = x - drag.px, dy = y - drag.py;
@@ -655,7 +662,9 @@ static void do_drag(int x, int y) {
     c->g.y = drag.edge & ED_T ? drag.g.y + drag.g.h - h : drag.g.y;
     c->g.w = w; c->g.h = h; apply(c);
 }
+static void drag_now(void) { drag.want = false; drag.t = ms(); do_drag(drag.x, drag.y); }
 static void end_drag(int x, int y) {
+    if (drag.c && drag.want) { drag.x = x; drag.y = y; drag_now(); }
     Client *c = drag.c; bool moved = drag.moved; drag.c = NULL;
     XUngrabPointer(d, CurrentTime);
     if (!c || !moved || drag.mode != H_TITLE) return;
@@ -701,7 +710,7 @@ static void on_release(XButtonEvent *e) {
     }
 }
 static void on_motion(XMotionEvent *e) {
-    if (drag.c) { XEvent n; while (XCheckTypedEvent(d, MotionNotify, &n)) *e = n.xmotion; do_drag(e->x_root, e->y_root); return; }
+    if (drag.c) { XEvent n; while (XCheckTypedEvent(d, MotionNotify, &n)) *e = n.xmotion; drag.x = e->x_root; drag.y = e->y_root; drag.want = true; return; }
     Client *c = find(e->window); int edge;
     if (!c || e->window != c->frame) return;
     int h = hit(c, e->x, e->y, &edge);
@@ -912,7 +921,7 @@ int main(void) {
     scr = DefaultScreen(d); root = RootWindow(d, scr); sw = DisplayWidth(d, scr); sh = DisplayHeight(d, scr);
     XSetErrorHandler(on_xerror); XSetIOErrorHandler(on_xio);
     struct sigaction sa = { .sa_handler = on_term }; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
-    signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN); setpriority(PRIO_PROCESS, 0, -10);      /* the hand on the mouse goes first; programs started from here do not */
     XInternAtoms(d, (char **)atom_names, NATOMS, False, A);
     XSelectInput(d, root, SubstructureRedirectMask | SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask);
     XSync(d, False);
@@ -943,6 +952,8 @@ int main(void) {
             long long left = 5000 - (ms() - c->pinged);
             if (left <= 0) { c->pinged = 0; c->hung = true; draw(c); } else if (wait < 0 || left < wait) wait = (int)left + 1;
         }
+        /* a dragged window follows once for each picture of the screen; a program that is resized gets time to draw */
+        if (drag.c && drag.want) { long long due = drag.t + (drag.mode == H_TITLE ? 8 : 16) - ms(); if (due <= 0) drag_now(); else if (wait < 0 || due < wait) wait = (int)due; }
         XFlush(d);
         if (XPending(d)) continue;
         struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, wait);

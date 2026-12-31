@@ -9,6 +9,11 @@
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrender.h>
 #include <X11/extensions/shape.h>
+#include <X11/Xlib-xcb.h>
+#include <dlfcn.h>
+#include <sys/resource.h>
+#include <xcb/xcbext.h>
+#include <xcb/present.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -203,6 +208,33 @@ static void check_direct(void) {
     direct = want; if (want) { XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XUnmapWindow(d, overlay); for (W *w = top; w; w = w->below) drop_pix(w); }
     else { XCompositeRedirectSubwindows(d, root, CompositeRedirectManual); XMapWindow(d, overlay); for (W *w = top; w; w = w->below) drop_pix(w); all(); }
 }
+/* The beat of the screen. The X server says when a picture has gone out (Present extension); the next one is put together right
+   after that, so each picture is shown for the same time and none is painted that nobody sees. Without that extension, or if it
+   stops answering, a clock of 60 beats a second does it. */
+static xcb_void_cookie_t (*notify)(xcb_connection_t *, uint32_t, uint32_t, uint64_t, uint64_t, uint64_t);
+static struct { xcb_connection_t *c; xcb_special_event_t *q; uint32_t id, serial; bool on, asked; int lost; double at; } beat;
+static void beat_init(void) {
+    void *a = dlopen("libxcb-present.so.0", RTLD_NOW), *b = dlopen("libX11-xcb.so.1", RTLD_NOW); if (!a || !b) return;
+    xcb_connection_t *(*conn)(Display *) = (xcb_connection_t *(*)(Display *))dlsym(b, "XGetXCBConnection"); xcb_extension_t *ext = dlsym(a, "xcb_present_id");
+    xcb_void_cookie_t (*sel)(xcb_connection_t *, uint32_t, uint32_t, uint32_t) = (xcb_void_cookie_t (*)(xcb_connection_t *, uint32_t, uint32_t, uint32_t))dlsym(a, "xcb_present_select_input"); if (!conn || !ext || !sel) return;
+    beat.c = conn(d); const xcb_query_extension_reply_t *r = xcb_get_extension_data(beat.c, ext); if (!r || !r->present) return;
+    notify = (xcb_void_cookie_t (*)(xcb_connection_t *, uint32_t, uint32_t, uint64_t, uint64_t, uint64_t))dlsym(a, "xcb_present_notify_msc"); if (!notify) return;
+    beat.id = xcb_generate_id(beat.c); beat.q = xcb_register_for_special_xge(beat.c, ext, beat.id, NULL); if (!beat.q) return;
+    sel(beat.c, beat.id, (uint32_t)overlay, 2 /* complete */); beat.on = true;
+}
+/* May the next picture be painted now? Else: how long to wait at most, in ms. */
+static bool beat_now(double t, double last, double *wait) {
+    if (beat.on) {
+        xcb_generic_event_t *e; while ((e = xcb_poll_for_special_event(beat.c, beat.q))) { if (beat.asked) { beat.asked = false; beat.lost = 0; free(e); return true; } free(e); }
+        if (!beat.asked) { notify(beat.c, (uint32_t)overlay, ++beat.serial, 0, 1, 0); xcb_flush(beat.c); beat.asked = true; beat.at = t; }
+        if (t - beat.at < 50) { *wait = 50 - (t - beat.at); return false; }
+        beat.asked = false; if (++beat.lost > 3) beat.on = false;
+        return true;
+    }
+    static double next; if (t - last > 34) { next = t + 1000 / 60.; return true; }      /* after a rest: at once */
+    if (t >= next) { next += 1000 / 60.; if (next < t) next = t + 1000 / 60.; return true; }
+    *wait = next - t; return false;
+}
 static void look(void) { Look l = krox_look(); animate = l.anim; }
 
 static void handle(XEvent *e) {
@@ -242,6 +274,7 @@ static void handle(XEvent *e) {
     }
 }
 int main(void) {
+    setpriority(PRIO_PROCESS, 0, -10);          /* the screen goes before everything that works behind it */
     if (!(d = XOpenDisplay(NULL))) { fputs("krox-comp: no display\n", stderr); return 1; }
     int e, r, maj = 0, min = 4; scr = DefaultScreen(d); root = RootWindow(d, scr); sw = DisplayWidth(d, scr); sh = DisplayHeight(d, scr); XSetErrorHandler(xerr); XSetIOErrorHandler(xio);
     if (!XCompositeQueryExtension(d, &e, &r) || !XCompositeQueryVersion(d, &maj, &min) || !XDamageQueryExtension(d, &dam_ev, &r) || !XFixesQueryExtension(d, &e, &r) || !XRenderQueryExtension(d, &e, &r)) { fputs("krox-comp: the screen cannot do this\n", stderr); return 1; }
@@ -254,7 +287,7 @@ int main(void) {
     struct sigaction sa = { .sa_handler = term }; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
     look(); XGrabServer(d); XSelectInput(d, root, SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask); XCompositeRedirectSubwindows(d, root, CompositeRedirectManual);
     overlay = XCompositeGetOverlayWindow(d, root); XserverRegion none = XFixesCreateRegion(d, NULL, 0); XFixesSetWindowShapeRegion(d, overlay, ShapeInput, 0, 0, none); XFixesDestroyRegion(d, none);
-    dirty = XFixesCreateRegion(d, NULL, 0); make_shadow(); make_back(); get_wall();
+    dirty = XFixesCreateRegion(d, NULL, 0); beat_init(); make_shadow(); make_back(); get_wall();
     Window q, p, *k = NULL; unsigned n = 0; if (XQueryTree(d, root, &q, &p, &k, &n)) { for (unsigned i = 0; i < n; i++) add_win(k[i], true); if (k) XFree(k); }
     XUngrabServer(d); all(); double last = 0;
     while (!quit) {
@@ -262,9 +295,9 @@ int main(void) {
         double t = now(); bool moving = false;
         for (W *w = top, *nx; w; w = nx) { nx = w->below; if (!w->kind) continue; if (t - w->t0 >= w->len) finish(w); else { double o; add(at(w, t, &o)); add(at(w, last, &o)); moving = true; } }
         check_direct();
-        if (any && !direct) { if (t - last >= 15.5) {      /* 60 a second: more than that only waits in line for the screen */ paint(); last = t; } } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
+        double wait = -1; if (any && !direct) { if (beat_now(t, last, &wait)) { paint(); last = t; wait = moving ? 1000 / 60. : -1; } } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
         XSync(d, False); if (XPending(d)) continue;
-        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, moving || (any && !direct) ? (int)fmax(1, 16 - (now() - last)) : -1);
+        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; struct timespec ts = { 0, (long)(fmax(wait, .05) * 1e6) }; if (moving && wait < 0) ts.tv_nsec = 16000000; ppoll(&f, 1, wait >= 0 || moving ? &ts : NULL, NULL);
     }
     XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XCompositeReleaseOverlayWindow(d, root); XSync(d, False); return 0;
 }

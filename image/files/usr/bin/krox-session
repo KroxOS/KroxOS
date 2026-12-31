@@ -4,6 +4,7 @@ export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24 GTK_A11Y=none NO_AT_BRIDGE=1 GTK_TH
 keep() { # restart it if it dies, but not in a mad loop
     while :; do s=$(date +%s); "$@"; [ $(( $(date +%s) - s )) -lt 2 ] && sleep 1; done
 }
+renice -n -10 -p "$(pgrep -x Xorg | head -1)" >/dev/null 2>&1        # the screen before everything that works behind it
 keep krox-wm &
 keep krox-bar &
 cut -d' ' -f1 /proc/uptime > /tmp/krox-ready

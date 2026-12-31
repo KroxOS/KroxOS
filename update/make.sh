@@ -13,6 +13,8 @@ cp image/grub-disk.cfg "$W/p/grub.cfg"
 # our own kernel, and the desktop programs for it
 cp build/krox-kernel "$W/p/kernel"; mkdir -p "$W/x/usr/bin" "$W/x/usr/share/krox"; for b in bar comp files power run settings shot tasks term wm; do install -m755 "build/krox-$b" "$W/x/usr/bin/"; done
 cp -a --no-preserve=ownership image/kernel-files/. "$W/x/"; cp image/files/usr/bin/krox-update "$W/x/usr/bin/"; cp image/files/usr/share/krox/{version,update.pub} "$W/x/usr/share/krox/"
+# things the first Krox image does not have; ROOT is the package root the images are made of
+R=${ROOT:?ROOT: the package root}; L=usr/lib/x86_64-linux-gnu; mkdir -p "$W/x/$L"; cp -L "$R/usr/bin/nice" "$R/usr/bin/renice" "$W/x/usr/bin/"; cp -L "$R/$L/libxcb-present.so.0" "$W/x/$L/"
 [ "$(id -u)" = 0 ] && chown -R 0:0 "$W/x" "$W/p"; python3 kernel/mkimg.py "$W/x" "$W/p/extra.img" >/dev/null
 f=krox-$V.tar.zst; tar -C "$W/p" --sort=name --owner=0 --group=0 --mtime=@$(git log -1 --format=%ct) -cf - . | zstd -q -19 -o "$O/$f" -f
 { echo "version=$V"; echo "base=$(cat update/base)"; echo "file=$f"; echo "size=$(stat -c %s "$O/$f")"; echo "sha256=$(sha256sum "$O/$f" | cut -d' ' -f1)"; cat update/notes.txt; } > "$O/index"
