@@ -15,8 +15,8 @@
 enum { MAXC = 128, HB = 5000 };
 typedef struct { const char *exe, *what; int pid, fd; double born, fell; int falls; double again; bool up, mine, hung; } Part;
 static Part parts[] = { { .exe = "krox-wm", .what = "Window manager" }, { .exe = "krox-bar", .what = "Desktop shell" }, { .exe = "krox-comp", .what = "Compositor" } }; enum { NP = 3 };
-typedef struct { int fd, pid; char name[40], state[600], b[1200]; size_t n; double born; bool bye, asked; Part *part; } Conn; static Conn cs[MAXC]; static int nc;
-typedef struct { unsigned long long id; char name[40]; } Known; static Known known[512]; static int nknown;      /* the groups the gate knows */
+typedef struct { int fd, pid; char name[40], own[300], state[600], b[1200]; size_t n; double born; bool bye, asked; Part *part; } Conn; static Conn cs[MAXC]; static int nc;
+typedef struct { unsigned long long id; char name[40], own[300]; } Known; static Known known[512]; static int nknown;      /* the groups the gate knows */
 static int pipe_[2], gate = -1, gate_pid, radar = -1, note = -1; static char gb[16384]; static size_t gn; static bool krox_, ending, no_gate; static char home[300];
 static double ms_(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6; }
 static void on_sig(int s) { int e = errno; char c = (char)s; if (write(pipe_[1], &c, 1) < 0) {} errno = e; }
@@ -37,23 +37,25 @@ static bool rights_set(const char *app, const char *key, int v) {
 static int right(const char *app, const char *key) { for (int i = 0; i < nr; i++) if (!strcmp(rights[i].app, app) && !strcmp(rights[i].key, key)) return rights[i].v; for (size_t i = 0; i < sizeof given / sizeof *given; i++) if (!strcmp(given[i].app, app) && !strcmp(given[i].key, key)) return given[i].v; return -1; }
 /* The programs of the desktop itself, and the terminal with what is typed there. */
 static bool trusted(const char *app) { char p[100]; snprintf(p, sizeof p, "/usr/bin/%s", app); return !strncmp(app, "krox-", 5) && strcmp(app, "krox-run") && !access(p, X_OK); }
-static int rules_for(const char *app, Rule *r, int max) {
-    if (trusted(app)) return 0; int n = 0; static const char *no[] = { "/", "/.ssh", "/.gnupg", "/.bash", "/.profile", "/.krox", "/.xinitrc", "/.config/krox", "/.config/autostart", "/.config/systemd", "/.config/BraveSoftware" }, *yes[] = { "/.", "/Downloads" };
-    if (right(app, "files:*") != 1) for (size_t i = 0; i < 2 && n < max; i++) { r[n].v = '1'; snprintf(r[n++].path, sizeof r->path, "%s%s", home, yes[i]); }
+/* own: the folder the program lies in; it may always look there. */
+static int rules_for(const char *app, const char *own, Rule *r, int max) {
+    if (trusted(app)) return 0; int n = 0; static const char *no[] = { "/", "/.ssh", "/.gnupg", "/.bash", "/.profile", "/.krox", "/.xinitrc", "/.config/krox", "/.config/autostart", "/.config/systemd", "/.config/BraveSoftware" }, *yes[] = { "/.", "/Downloads", "/.config/krox/look" };
+    if (right(app, "files:*") != 1) for (size_t i = 0; i < 3 && n < max; i++) { r[n].v = '1'; snprintf(r[n++].path, sizeof r->path, "%s%s", home, yes[i]); }
     for (size_t i = right(app, "files:*") == 1; i < sizeof no / sizeof *no && n < max; i++) { r[n].v = '0'; snprintf(r[n++].path, sizeof r->path, "%s%s", home, no[i]); }
     for (int t = 0; t < 2; t++) for (int i = 0; i < (t ? nr : (int)(sizeof given / sizeof *given)) && n < max; i++) { const Right *q = t ? &rights[i] : &given[i]; if (strcmp(q->app, app) || strncmp(q->key, "files:", 6) || q->key[6] == '*') continue; r[n].v = q->v ? '1' : '0'; snprintf(r[n++].path, sizeof r->path, "%s/%s", home, q->key + 6); }
+    if (*own && n < max && !strncmp(own, home, strlen(home))) { r[n].v = '1'; snprintf(r[n++].path, sizeof r->path, "%s", own); }
     return n;
 }
 static int net_for(const char *app) { return trusted(app) ? 1 : right(app, "net") == 1; }
 /* Our kernel takes the limits from here, Linux through the gate. */
-static bool apply(const char *app, int pid, unsigned long long id) {
-    Rule r[24]; int n = rules_for(app, r, 24); char b[8192]; size_t k = 0;
-    if (krox_) { if (trusted(app)) return true; char p[64]; k = (size_t)snprintf(b, sizeof b, "app %s\nnetwork_allowed %d\nrules 0\n", app, net_for(app)); snprintf(p, sizeof p, "/proc/%d/krox", pid); if (box_put(p, b)) return false; for (int i = 0; i < n; i++) { snprintf(b, sizeof b, "rule %c %s\n", r[i].v, r[i].path); if (box_put(p, b)) return false; } return true; }
+static bool apply(const char *app, const char *own, int pid, unsigned long long id) {
+    Rule r[24]; int n = rules_for(app, own, r, 24); char b[8192]; size_t k = 0;
+    if (krox_) { if (trusted(app)) return true; if (own) { int i = 0; while (i < nknown && known[i].id != (unsigned long long)pid) i++; if (i == nknown && nknown == 512) { memmove(known, known + 1, sizeof *known * 511); i--; } else if (i == nknown) nknown++; known[i].id = (unsigned long long)pid; snprintf(known[i].name, sizeof known->name, "%s", app); if (own != known[i].own) snprintf(known[i].own, sizeof known->own, "%s", own); } char p[64]; k = (size_t)snprintf(b, sizeof b, "app %s\nnetwork_allowed %d\nrules 0\n", app, net_for(app)); snprintf(p, sizeof p, "/proc/%d/krox", pid); if (box_put(p, b)) return false; for (int i = 0; i < n; i++) { snprintf(b, sizeof b, "rule %c %s\n", r[i].v, r[i].path); if (box_put(p, b)) return false; } return true; }
     if (gate < 0) return false; if (id) k = (size_t)snprintf(b, sizeof b, "set\t%llu\t%d", id, net_for(app)); else k = (size_t)snprintf(b, sizeof b, "app\t%d\t%s\t%d", pid, app, net_for(app)); for (int i = 0; i < n; i++) k += (size_t)snprintf(b + k, sizeof b - k, "\t%c%s", r[i].v, r[i].path); b[k++] = '\n'; return write(gate, b, k) == (ssize_t)k;
 }
 static void apply_all(const char *app) {
-    if (!krox_) { for (int i = 0; i < nknown; i++) if (!strcmp(known[i].name, app)) apply(app, 0, known[i].id); return; }
-    DIR *q = opendir("/proc"); struct dirent *e; char p[64], b[2048], w[60]; snprintf(w, sizeof w, "\napp %s\n", app); while (q && (e = readdir(q))) if (isdigit((unsigned char)*e->d_name)) { snprintf(p, sizeof p, "/proc/%.20s/krox", e->d_name); if (box_get(p, b, sizeof b) > 0 && strstr(b, w)) apply(app, atoi(e->d_name), 0); } if (q) closedir(q);
+    if (!krox_) { for (int i = 0; i < nknown; i++) if (!strcmp(known[i].name, app)) apply(app, known[i].own, 0, known[i].id); return; }
+    DIR *q = opendir("/proc"); struct dirent *e; char p[64], b[2048], w[60]; snprintf(w, sizeof w, "\napp %s\n", app); while (q && (e = readdir(q))) if (isdigit((unsigned char)*e->d_name)) { snprintf(p, sizeof p, "/proc/%.20s/krox", e->d_name); if (box_get(p, b, sizeof b) > 0 && strstr(b, w)) { const char *own = ""; for (int i = 0; i < nknown; i++) if (known[i].id == strtoull(e->d_name, NULL, 10) && !strcmp(known[i].name, app)) own = known[i].own; apply(app, own, atoi(e->d_name), 0); } } if (q) closedir(q);
 }
 
 /* ================= the radar ================= */
@@ -67,13 +69,13 @@ known_:; time_t c = time(NULL); strftime(t, sizeof t, "%H:%M:%S", localtime(&c))
     if (!strcmp(kind, "clip")) return; char head[200], cmd[400], text[260]; snprintf(head, sizeof head, T(!strcmp(kind, "net") ? "%s wants to go online" : "%s wants to open your files"), app); snprintf(text, sizeof text, "%.120s", !strcmp(kind, "net") ? what : key + 6); snprintf(cmd, sizeof cmd, "krox-guard allow '%s' '%s'", app, key); if (strchr(app, '\'') || strchr(key, '\'')) *cmd = 0; toast(head, text, *cmd ? T("Allow") : "", cmd);
 }
 static void lines(char *b, size_t *n, void (*f)(char *)) { b[*n] = 0; char *s = b, *e; while ((e = strchr(s, '\n'))) { *e = 0; f(s); s = e + 1; } *n = strlen(s); memmove(b, s, *n + 1); }
-static void answer(int pid, bool locked, const char *app) {
-    for (int i = 0; i < nc; i++) if (cs[i].asked && cs[i].pid == pid) { char b[8192]; size_t k = (size_t)snprintf(b, sizeof b, locked ? "lock\n" : "free\n"); if (locked) { Rule r[24]; int n = rules_for(app, r, 24); for (int j = 0; j < n; j++) k += (size_t)snprintf(b + k, sizeof b - k, "rule %c %s\n", r[j].v, r[j].path); } k += (size_t)snprintf(b + k, sizeof b - k, ".\n"); if (send(cs[i].fd, b, k, MSG_NOSIGNAL) < 0) {} cs[i].asked = false; }
+static void answer(int pid, bool locked, const char *app, const char *own) {
+    for (int i = 0; i < nc; i++) if (cs[i].asked && cs[i].pid == pid) { char b[8192]; size_t k = (size_t)snprintf(b, sizeof b, locked ? "lock\n" : "free\n"); if (locked) { Rule r[24]; int n = rules_for(app, own, r, 24); for (int j = 0; j < n; j++) k += (size_t)snprintf(b + k, sizeof b - k, "rule %c %s\n", r[j].v, r[j].path); } k += (size_t)snprintf(b + k, sizeof b - k, ".\n"); if (send(cs[i].fd, b, k, MSG_NOSIGNAL) < 0) {} cs[i].asked = false; }
 }
 static void on_gate(char *l) {
     char *f[4] = { l, "", "", "" }, *s = l; for (int i = 1; i < 4; i++) { s = strchr(s, '\t'); if (!s) break; *s++ = 0; f[i] = s; } int pid = atoi(f[1]); unsigned long long id = strtoull(f[2], NULL, 10);
-    if (!strcmp(f[0], "ok")) { const char *nm = "app"; for (int i = 0; i < nc; i++) if (cs[i].asked && cs[i].pid == pid) nm = cs[i].name; if (nknown == 512) memmove(known, known + 1, sizeof *known * (size_t)--nknown); known[nknown].id = id; snprintf(known[nknown++].name, sizeof known->name, "%s", nm); answer(pid, !trusted(nm) && strcmp(nm, "brave-browser"), nm); }      /* the browser brings its own locks, and they need a helper that Landlock would stop */
-    else if (!strcmp(f[0], "no")) answer(pid, false, ""); else for (int i = 0; i < nknown; i++) if (known[i].id == id) radar_line(pid, known[i].name, f[0], f[3]);
+    if (!strcmp(f[0], "ok")) { const char *nm = "app", *own = ""; for (int i = 0; i < nc; i++) if (cs[i].asked && cs[i].pid == pid) { nm = cs[i].name; own = cs[i].own; } if (nknown == 512) memmove(known, known + 1, sizeof *known * (size_t)--nknown); known[nknown].id = id; snprintf(known[nknown].own, sizeof known->own, "%s", own); snprintf(known[nknown++].name, sizeof known->name, "%s", nm); answer(pid, !trusted(nm) && strcmp(nm, "brave-browser"), nm, own); }      /* the browser brings its own locks, and they need a helper that Landlock would stop */
+    else if (!strcmp(f[0], "no")) answer(pid, false, "", ""); else for (int i = 0; i < nknown; i++) if (known[i].id == id) radar_line(pid, known[i].name, f[0], f[3]);
 }
 static void on_radar(char *l) { char *f[4] = { l, "", "", "" }, *s = l; for (int i = 1; i < 4; i++) { s = strchr(s, '\t'); if (!s) break; *s++ = 0; f[i] = s; } radar_line(atoi(f[0]), f[1], f[2], f[3]); }
 static void gate_start(void) { static double last; static int tries; if (krox_ || ending || no_gate || (tries > 5 && ms_() - last < 30000)) return; last = ms_(); tries++; int p[2]; if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, p)) return; char u[20]; snprintf(u, sizeof u, "%d", (int)getpid()); char *a[] = { "sudo", "-n", "krox-gate", u, NULL }; gate_pid = start(a, p[1]); close(p[1]); gate = p[0]; gn = 0; nknown = 0; }
@@ -103,12 +105,12 @@ static void on_line(Conn *c, char *l) {
     if (!strncmp(l, "hello ", 6)) { snprintf(c->name, sizeof c->name, "%s", l + 6); c->born = ms_(); for (int i = 0; i < NP; i++) if (!strcmp(parts[i].exe, c->name)) { Part *p = &parts[i]; if (p->pid && p->pid != c->pid) return; c->part = p; if (p->pid != c->pid) { p->pid = c->pid; p->mine = false; p->born = 0; } p->up = true; if (p->fell) { healed(p->what, p->exe, ms_() - p->fell, p->hung); p->fell = 0; p->hung = false; } } if (!c->part && fell_test && ms_() - fell_test < 10000) { healed("File manager", c->name, ms_() - fell_test, false); fell_test = 0; } }
     else if (!strncmp(l, "state ", 6)) snprintf(c->state, sizeof c->state, "%s", l + 6); else if (!strcmp(l, "bye")) c->bye = true; else if (!strcmp(l, "pong")) c->asked = false;
     else if (!strncmp(l, "reap ", 5)) { for (int i = 0; i < nc; i++) if (cs[i].pid == atoi(l + 5)) cs[i].bye = true; } else if (!strcmp(l, "heard?")) { if (send(c->fd, "ok\n", 3, MSG_NOSIGNAL) < 0) {} }
-    else if (!strncmp(l, "app ", 4)) { snprintf(c->name, sizeof c->name, "%s", l + 4); whose(c); c->asked = true; bool ok = apply(c->name, c->pid, 0); if (krox_ || !ok) answer(c->pid, false, ""); }
+    else if (!strncmp(l, "app ", 4)) { char *o = strchr(l + 4, '\t'); if (o) *o++ = 0; snprintf(c->name, sizeof c->name, "%s", l + 4); snprintf(c->own, sizeof c->own, "%s", o ? o : ""); whose(c); c->asked = true; bool ok = apply(c->name, c->own, c->pid, 0); if (krox_ || !ok) answer(c->pid, false, "", ""); }
     else if (!strncmp(l, "allow\t", 6) || !strncmp(l, "refuse\t", 7)) { char *a = strchr(l, '\t') + 1, *k = strchr(a, '\t'), key[100]; bool on = *l == 'a'; if (!k) return; *k++ = 0; snprintf(key, sizeof key, "%s", k); char d[1100]; if (box_krox() ? false : box_dir(c->pid, d, sizeof d) && box_is_app(d)) { unsigned long long id = 0; struct stat s; if (!stat(d, &s)) id = s.st_ino; for (int i = 0; i < nknown; i++) if (known[i].id == id && !trusted(known[i].name)) { if (send(c->fd, "no\n", 3, MSG_NOSIGNAL) < 0) {} return; } }      /* an app does not give itself rights */
         bool ok = rights_set(a, key, on); apply_all(a); char b[400], t[12]; time_t n = time(NULL); strftime(t, sizeof t, "%H:%M:%S", localtime(&n)); snprintf(b, sizeof b, "%s\t%s\t0\t%s\t%s\t%s\tdone\n", t, a, on ? "given" : "taken", key, key); log_("krox-radar", b); if (send(c->fd, ok ? "ok\n" : "no\n", 3, MSG_NOSIGNAL) < 0) {} }
     else if (!strncmp(l, "clip\t", 5)) { char *p = strchr(l + 5, '\t'); if (p) { *p++ = 0; radar_line(atoi(l + 5), p, "clip", T("The clipboard, from the background")); } }
 }
-static void reap(void) { int st, p; while ((p = waitpid(-1, &st, WNOHANG)) > 0) { if (p == gate_pid) { if (WIFEXITED(st) && WEXITSTATUS(st) == 3) no_gate = true; gate_pid = 0; if (gate >= 0) close(gate); gate = -1; for (int i = 0; i < nc; i++) if (cs[i].asked) answer(cs[i].pid, false, ""); gate_start(); } for (int i = 0; i < NP; i++) if (parts[i].pid == p) part_fell(&parts[i]); } }
+static void reap(void) { int st, p; while ((p = waitpid(-1, &st, WNOHANG)) > 0) { if (p == gate_pid) { if (WIFEXITED(st) && WEXITSTATUS(st) == 3) no_gate = true; gate_pid = 0; if (gate >= 0) close(gate); gate = -1; for (int i = 0; i < nc; i++) if (cs[i].asked) answer(cs[i].pid, false, "", ""); gate_start(); } for (int i = 0; i < NP; i++) if (parts[i].pid == p) part_fell(&parts[i]); } }
 static int run(void) {
     char sp[300]; struct sockaddr_un a = { .sun_family = AF_UNIX }; guard_path(sp, sizeof sp, "krox-guard"); snprintf(a.sun_path, sizeof a.sun_path, "%s", sp); int t = guard_dial(); if (t >= 0) { fprintf(stderr, "krox-guard: runs already\n"); return 0; } unlink(sp); int ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0); if (ls < 0 || bind(ls, (struct sockaddr *)&a, sizeof a) || chmod(sp, 0600) || listen(ls, 32)) { perror("krox-guard"); return 1; }
     if (pipe2(pipe_, O_CLOEXEC | O_NONBLOCK)) return 1; struct sigaction sa = { .sa_handler = on_sig, .sa_flags = SA_RESTART }; sigaction(SIGCHLD, &sa, NULL); sigaction(SIGTERM, &sa, NULL); sigaction(SIGHUP, &sa, NULL); signal(SIGPIPE, SIG_IGN); rights_read(); gate_start(); if (krox_) radar = open("/dev/krox-radar", O_RDONLY | O_NONBLOCK | O_CLOEXEC); else { note = inotify_init1(IN_NONBLOCK | IN_CLOEXEC); inotify_add_watch(note, "/run/krox", IN_CLOSE_WRITE); }

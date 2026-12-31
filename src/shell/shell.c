@@ -8,6 +8,7 @@
 #include "dock.h"
 #include "topbar.h"
 #include "palette.h"
+#include "clip.h"
 #include "centre.h"
 static int on_xerror(Display *p, XErrorEvent *e) { (void)p; (void)e; return 0; }
 static void on_term(int s) { (void)s; quit = 1; }
@@ -57,10 +58,12 @@ int main(void) {
     XShapeCombineRectangles(d, hud.w, ShapeInput, 0, 0, NULL, 0, ShapeSet, 0); XChangeProperty(d, bar.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1); XChangeProperty(d, dock.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
     if (pipe2(idx_pipe, O_NONBLOCK | O_CLOEXEC)) return 1; mode_ = (int)prop1(root, a_mode, 0); desk_ = (int)prop1(root, a_cur, 0); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && strcmp(un.sysname, "Krox"); }
     arrange(); XMapWindow(d, desk); read_wins(); look_around(); radar_read(); panels(); if (prop1(root, a_hud, 0)) hud_set(true); idx_refresh();
+    clip_init();
     long tick = 0; bool dirty = true, db = true, dc = false, dp = false, said = false; double hud_t = 0; time_t radar_m = 0;
     while (!quit) {
         while (XPending(d)) {
             XEvent e; XNextEvent(d, &e);
+            if (clip_event(&e)) continue;
             if (e.type == Expose) { dirty = true; dc = dp = true; }
             else if (e.type == PropertyNotify) {
                 Atom p = e.xproperty.atom; Window w = e.xproperty.window;

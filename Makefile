@@ -14,7 +14,7 @@ build/krox-tasks: src/apps/tasks.c src/common/box.h src/common/guard.h src/apps/
 build/krox-wm: src/wm/wm.c src/common/box.h src/common/guard.h src/common/ui.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
 build/krox-bar: $(wildcard src/shell/*) src/common/box.h src/common/guard.h src/common/ui.h src/common/tr.h src/common/theme_data.h | build
-	$(CC) $(CFLAGS) -o $@ src/shell/shell.c $(X) -lm -lpthread
+	$(CC) $(CFLAGS) -o $@ src/shell/shell.c $(X) -lX11-xcb -lxcb -lXfixes -lm -lpthread
 build/krox-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ src/run/run.c src/run/pe.c $(G) -lX11
 build/krox-files: src/apps/files.c src/common/box.h src/common/guard.h src/apps/theme.h | build

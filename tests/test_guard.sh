@@ -10,7 +10,7 @@ krox-guard crash-test guard | tail -1; sleep 2.2; ok "a new guard, the old deskt
 1
 1"; krox-guard crash-test compositor | tail -1; ok "and it looks after it" "$(n krox-comp)" 1
 krox-guard crash-test windows hang | tail -1; ok "one that hangs is replaced" "$(n krox-wm)" 1
-F=$(pgrep -x krox-files); krox-box $F kill; sleep 1.5; ok "what the person ends stays away" "$(pgrep -xc krox-files)" 0; sleep 3
+F=$(pgrep -x krox-files); krox-box $F kill; sleep 1.5; ok "what the person ends stays away" "$(n krox-files)" 0; sleep 3
 for i in 1 2 3 4 5 6 7 8; do pkill -SEGV -x krox-comp; sleep .15; done; t=$(date +%s%N); sleep 6; ok "one that falls over and over" "$(n krox-comp)" 1; ok "costs nothing meanwhile" "$(( $(ps -o cputimes= -C krox-guard | head -1) < 2 ))" 1
 krox-guard allow 'x.exe' 'files:Documents'; krox-guard refuse 'x.exe' net; ok "rights are kept" "$(krox-guard rights | wc -l)" 2; ok "nonsense is not" "$(krox-guard allow a 'files:../..'; echo $?)" 1
 xwd -root -silent 2>/dev/null | convert xwd:- $W/shot.png 2>/dev/null; cp $W/shot.png /tmp/guard.png; cat $W/krox-healed; cat $W/err; kill $X; sleep 1.5; ok "all ends with the screen" "$(for p in wm bar comp guard; do n krox-$p; done | sort -u)" 0; exit $bad

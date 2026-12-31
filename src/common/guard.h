@@ -39,11 +39,14 @@ GU void guard_bye(void) { guard_say("bye\n"); }
 
 /* ---- a new app ---- */
 /* The name it is known by: the program, or for Windows the .exe. */
-GU void guard_name(const char *cmd, char *o, size_t n) {
+GU void guard_who(const char *cmd, char *o, size_t n, char *dir, size_t m) {
     char b[1600], *w[24]; int k = 0; snprintf(b, sizeof b, "%s", cmd ? cmd : ""); for (char *p = b; *p && k < 24;) { while (*p == ' ') p++; if (!*p) break; char q = *p == '\'' || *p == '"' ? *p++ : ' '; w[k++] = p; while (*p && *p != q) p++; if (*p) *p++ = 0; }
     int i = 0; while (i < k - 1) { const char *l = strrchr(w[i], '/'); l = l ? l + 1 : w[i]; if (strchr(l, '=') || !strcmp(l, "exec") || !strcmp(l, "env") || !strcmp(l, "krox-app") || !strcmp(l, "krox-run")) i++; else if (!strcmp(l, "krox-box")) { if (strcmp(w[i + 1], "ghost") && strcmp(w[i + 1], "run")) break; i++; while (i < k - 1 && (!strcmp(w[i], "ghost") || !strcmp(w[i], "run") || strchr(w[i], '='))) i++; } else break; }
+    if (dir) { *dir = 0; char r[4096]; if (k && w[i][0] == '/' && realpath(w[i], r)) { char *s = strrchr(r, '/'); const char *h = getenv("HOME"); size_t hl = h ? strlen(h) : 0; const char *q = h && !strncmp(r, h, hl) && r[hl] == '/' ? strchr(r + hl + 1, '/') : r; if (q && q < s) s[1] = 0;      /* a folder right under home is shared: there it is only the program */
+        if (!strpbrk(r, "\t\n") && strlen(r) < m) snprintf(dir, m, "%s", r); } }
     const char *l = k ? w[i] : "app"; for (const char *p = l; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) l = p + 1; snprintf(o, n, "%s", !strcmp(l, "krox-web") ? "brave-browser" : l); for (char *p = o; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; else if ((unsigned char)*p <= ' ') *p = '_'; o[strcspn(o, "&;|<>()$`")] = 0; if (!*o) snprintf(o, n, "app");
 }
+GU void guard_name(const char *cmd, char *o, size_t n) { guard_who(cmd, o, n, NULL, 0); }
 typedef struct { char v, path[300]; } Rule;
 /* The longest beginning that fits decides. */
 GU int rule_for(const Rule *r, int n, const char *p) { size_t best = 0; int v = 1; for (int i = 0; i < n; i++) { size_t l = strlen(r[i].path); if (l >= best && !strncmp(p, r[i].path, l)) { best = l; v = r[i].v == '1'; } } return v; }
@@ -61,7 +64,7 @@ GU void guard_lock(const Rule *r, int nr) {
 }
 /* In the new child, once it stands in its own group and before exec: the guard learns who it is, sets what it may do and answers. */
 GU void guard_app(const char *cmd, bool krox) {
-    char nm[40], b[8192]; guard_name(cmd, nm, sizeof nm); int f = guard_dial(); if (f < 0) return; snprintf(b, sizeof b, "app %s\n", nm); if (send(f, b, strlen(b), MSG_NOSIGNAL) < 0) { close(f); return; }
+    char nm[40], own[280], b[8192]; guard_who(cmd, nm, sizeof nm, own, sizeof own); int f = guard_dial(); if (f < 0) return; snprintf(b, sizeof b, "app %s\t%s\n", nm, own); if (send(f, b, strlen(b), MSG_NOSIGNAL) < 0) { close(f); return; }
     size_t n = 0; struct pollfd p = { f, POLLIN, 0 }; while (n < sizeof b - 1 && poll(&p, 1, 2000) > 0) { ssize_t k = recv(f, b + n, sizeof b - 1 - n, 0); if (k <= 0) break; n += (size_t)k; b[n] = 0; if (strstr(b, ".\n")  && (n < 3 || !strcmp(b + n - 2, ".\n"))) break; } b[n] = 0; close(f); if (krox || strncmp(b, "lock\n", 5)) return;
     static Rule r[32]; int nr = 0; for (char *l = strtok(b, "\n"); l && nr < 32; l = strtok(NULL, "\n")) if (!strncmp(l, "rule ", 5) && l[5] && l[6] == ' ') { r[nr].v = l[5]; snprintf(r[nr++].path, sizeof r->path, "%s", l + 7); } guard_lock(r, nr);
 }
