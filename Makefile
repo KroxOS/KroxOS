@@ -5,7 +5,7 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash
 all: $(BINS)
 build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(C) -lxcb -ldl -lm
@@ -13,8 +13,8 @@ build/krox-tasks: src/apps/tasks.c src/common/box.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
 build/krox-wm: src/wm/wm.c src/common/box.h src/common/ui.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
-build/krox-bar: src/bar/bar.c src/common/box.h src/common/ui.h | build
-	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
+build/krox-bar: $(wildcard src/shell/*) src/common/box.h src/common/ui.h src/common/tr.h src/common/theme_data.h | build
+	$(CC) $(CFLAGS) -o $@ src/shell/shell.c $(X) -lm -lpthread
 build/krox-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ src/run/run.c src/run/pe.c $(G) -lX11
 build/krox-files: src/apps/files.c src/common/box.h src/apps/theme.h | build
@@ -27,6 +27,10 @@ build/krox-setup: src/apps/setup.c src/apps/theme.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
 build/krox-shot: src/apps/shot.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)
+build/krox-do: src/tools/do.c src/common/theme_data.h | build
+	$(CC) $(CFLAGS) -o $@ $< -lX11
+build/krox-splash: src/tools/splash.c | build
+	$(CC) $(CFLAGS) -o $@ $< $(shell pkg-config --cflags --libs cairo) -lm
 build/krox-box: src/box/box.c src/common/box.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $< -ldl
 build/krox-power: src/power.c | build
@@ -42,6 +46,7 @@ build:
 	mkdir -p build
 install: all
 	install -Dm755 -t $(DESTDIR)/usr/bin $(BINS)
+	ln -sf krox-do $(DESTDIR)/usr/bin/krox-say
 check: all
 	python3 tests/test_wm.py && python3 tests/test_run.py && python3 tests/test_apps.py
 clean:

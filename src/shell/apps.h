@@ -1,0 +1,58 @@
+/* The installed apps, from their .desktop files. */
+static void fold(char *out, const char *in, size_t n) { /* lower case, Turkish letters as their plain ones */
+    size_t j = 0;
+    for (const char *p = in; *p && j + 1 < n; p = g_utf8_next_char(p)) {
+        gunichar c = g_unichar_tolower(g_utf8_get_char(p));
+        switch (c) { case 0x131: c = 'i'; break; case 0x11f: c = 'g'; break; case 0xfc: c = 'u'; break; case 0x15f: c = 's'; break;
+                     case 0xf6: c = 'o'; break; case 0xe7: c = 'c'; break; case 0x307: continue; default: break; }
+        char u[6]; int l = g_unichar_to_utf8(c, u); if (j + (size_t)l >= n) break;
+        memcpy(out + j, u, (size_t)l); j += (size_t)l;
+    }
+    out[j] = 0;
+}
+static void load_dir(const char *dir) {
+    DIR *q = opendir(dir); struct dirent *e;
+    while (q && (e = readdir(q)) && napp < MAXAPP) {
+        size_t l = strlen(e->d_name); if (l < 9 || strcmp(e->d_name + l - 8, ".desktop")) continue;
+        char p[700], line[1024]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        FILE *f = fopen(p, "r"); if (!f) continue;
+        App a; memset(&a, 0, sizeof a); bool in = false, hide = false, app = false;
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0] == '[') { in = !strcmp(line, "[Desktop Entry]"); continue; }
+            if (!in) continue;
+            if (!strncmp(line, "Name=", 5)) snprintf(a.name, sizeof a.name, "%.90s", line + 5);
+            else if (!strncmp(line, "Comment=", 8)) snprintf(a.hint, sizeof a.hint, "%.90s", line + 8);
+            else if (!strncmp(line, "Icon=", 5)) snprintf(a.icon, sizeof a.icon, "%.190s", line + 5);
+            else if (!strncmp(line, "Exec=", 5)) {
+                size_t j = 0; bool cut = false; /* drop %f, %U and the like */
+                for (char *c = line + 5; *c; c++) {
+                    if (j + 1 >= sizeof a.exec) { cut = true; break; }
+                    if (*c == '%' && c[1]) { if (c[1] == '%') a.exec[j++] = '%'; c++; continue; }
+                    a.exec[j++] = *c;
+                }
+                a.exec[j] = 0; if (cut) a.exec[0] = 0; /* never run half a command */
+            } else if (!strcmp(line, "NoDisplay=true") || !strcmp(line, "Hidden=true")) hide = true;
+            else if (!strcmp(line, "Terminal=true")) a.term = true;
+            else if (!strcmp(line, "Type=Application")) app = true;
+        }
+        fclose(f); utf8_fix(a.name); utf8_fix(a.hint); { char q[2][96]; snprintf(q[0], 96, "%s", T(a.name)); snprintf(q[1], 96, "%s", T(a.hint)); snprintf(a.name, sizeof a.name, "%s", q[0]); snprintf(a.hint, sizeof a.hint, "%s", q[1]); }
+        snprintf(a.file, sizeof a.file, "%.90s", e->d_name);
+        if (!app || hide || !a.name[0] || !a.exec[0]) continue;
+        fold(a.key, a.name, sizeof a.key); bool dup = false;
+        for (int i = 0; i < napp; i++) dup |= !strcmp(apps[i].name, a.name);
+        if (!dup) apps[napp++] = a;
+    }
+    if (q) closedir(q);
+}
+static int by_name(const void *a, const void *b) { return strcmp(((const App *)a)->key, ((const App *)b)->key); }
+static void load_apps(void) {
+    const char *h = getenv("HOME"); char p[600]; napp = 0;
+    if (h) { snprintf(p, sizeof p, "%s/.local/share/applications", h); load_dir(p);
+             snprintf(p, sizeof p, "%s/.local/share/applications/wine/Programs", h); load_dir(p); 
+             DIR *q = opendir(p); struct dirent *e; char s[900]; /* each installed Windows program has a folder */
+             while (q && (e = readdir(q))) if (e->d_name[0] != '.' && e->d_type == DT_DIR) { snprintf(s, sizeof s, "%s/%s", p, e->d_name); load_dir(s); }
+             if (q) closedir(q); }
+    const char *sys = getenv("KROX_APPS"); load_dir(sys ? sys : "/usr/share/applications");
+    qsort(apps, (size_t)napp, sizeof *apps, by_name);
+}

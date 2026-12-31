@@ -24,11 +24,11 @@ static inline bool box_frozen(int pid) {
     char d[1100]; if (!box_dir(pid, d, sizeof d) || !box_is_app(d)) return false; snprintf(p, sizeof p, "%s/cgroup.freeze", d); return box_get(p, b, sizeof b) > 0 && *b == '1';
 }
 /* What holds for the app of this process. mem in bytes, 0: no limit; cpu in percent, 0: no limit. */
-typedef struct { bool boxed, frozen, net; long long mem; int cpu; } BoxInfo;
+typedef struct { bool boxed, frozen, net, ghost; long long mem; int cpu; } BoxInfo;
 static inline BoxInfo box_info(int pid) {
-    BoxInfo i = { false, false, true, 0, 0 }; char p[1200], b[1024], *s;
-    if (box_krox()) { snprintf(p, sizeof p, "/proc/%d/krox", pid); if (box_get(p, b, sizeof b) <= 0 || !strncmp(b, "box 0\n", 6)) return i; i.boxed = true; i.frozen = strstr(b, "\nfrozen 1\n"); i.net = !strstr(b, "\nnetwork_allowed 0\n"); if ((s = strstr(b, "\nmax_memory_bytes "))) i.mem = atoll(s + 18); if ((s = strstr(b, "\ncpu_quota_percent "))) i.cpu = atoi(s + 19); return i; }
-    char d[1100], x[32]; if (!box_dir(pid, d, sizeof d) || !box_is_app(d)) return i; i.boxed = true; ssize_t n = getxattr(d, "user.krox.base", x, sizeof x - 1); long long base = 0; if (n > 0) { x[n] = 0; base = atoll(x); } i.net = getxattr(d, "user.krox.net", x, sizeof x) <= 0;
+    BoxInfo i = { .net = true }; char p[1200], b[1024], *s;
+    if (box_krox()) { snprintf(p, sizeof p, "/proc/%d/krox", pid); if (box_get(p, b, sizeof b) <= 0 || !strncmp(b, "box 0\n", 6)) return i; i.boxed = true; i.frozen = strstr(b, "\nfrozen 1\n"); i.net = !strstr(b, "\nnetwork_allowed 0\n"); i.ghost = strstr(b, "\nghost 1\n"); if ((s = strstr(b, "\nmax_memory_bytes "))) i.mem = atoll(s + 18); if ((s = strstr(b, "\ncpu_quota_percent "))) i.cpu = atoi(s + 19); return i; }
+    char d[1100], x[32]; if (!box_dir(pid, d, sizeof d) || !box_is_app(d)) return i; i.boxed = true; ssize_t n = getxattr(d, "user.krox.base", x, sizeof x - 1); long long base = 0; if (n > 0) { x[n] = 0; base = atoll(x); } i.net = getxattr(d, "user.krox.net", x, sizeof x) <= 0; i.ghost = getxattr(d, "user.krox.ghost", x, sizeof x) > 0;
     snprintf(p, sizeof p, "%s/cgroup.freeze", d); i.frozen = box_get(p, b, sizeof b) > 0 && *b == '1'; snprintf(p, sizeof p, "%s/memory.max", d); if (box_get(p, b, sizeof b) > 0 && *b != 'm') i.mem = atoll(b) + base;
     long q, per; snprintf(p, sizeof p, "%s/cpu.max", d); if (box_get(p, b, sizeof b) > 0 && sscanf(b, "%ld %ld", &q, &per) == 2 && per) i.cpu = (int)((q * 100 / per + sysconf(_SC_NPROCESSORS_ONLN) / 2) / sysconf(_SC_NPROCESSORS_ONLN)); return i;
 }

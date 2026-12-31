@@ -1,4 +1,4 @@
-/* The look, in one place: black, red, and one diagonal. */
+/* The look, in one place: one accent, soft corners, a grid of 4. */
 #ifndef KROX_UI_H
 #define KROX_UI_H
 #include <cairo.h>
@@ -9,6 +9,7 @@
 #include "tr.h"
 
 typedef struct { double r, g, b; } Col;
+enum { GAP = 8, ROUND = 12 };                             /* the grid is 4: 4 8 12 16 24 32; corners of windows and panels 12, of what is inside 8 */
 static Col C_BASE, C_PANEL, C_RAISED, C_LINE, C_TEXT, C_MUTED, C_RED, C_REDHI, C_ON; /* C_RED is the accent, whatever its colour */
 static Look ui_look;
 static inline Col ui_hex(unsigned h) { return (Col){ ((h >> 16) & 255) / 255.0, ((h >> 8) & 255) / 255.0, (h & 255) / 255.0 }; }
@@ -23,6 +24,18 @@ static inline void ui_load(void) {
 
 static inline void ui_col(cairo_t *c, Col k) { cairo_set_source_rgb(c, k.r, k.g, k.b); }
 static inline void ui_cola(cairo_t *c, Col k, double a) { cairo_set_source_rgba(c, k.r, k.g, k.b, a); }
+
+static inline void ui_round(cairo_t *c, double x, double y, double w, double h, double r) {
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    cairo_new_sub_path(c); cairo_arc(c, x + w - r, y + r, r, -1.5707963, 0); cairo_arc(c, x + w - r, y + h - r, r, 0, 1.5707963);
+    cairo_arc(c, x + r, y + h - r, r, 1.5707963, 3.1415927); cairo_arc(c, x + r, y + r, r, 3.1415927, 4.712389); cairo_close_path(c);
+}
+/* A floating panel: lets a little of what is behind through, with a line around it that is one point wide on every screen. */
+static inline void ui_glass(cairo_t *c, double x, double y, double w, double h, double r, double a) {
+    ui_round(c, x, y, w, h, r); ui_cola(c, C_PANEL, a); cairo_fill(c); ui_round(c, x + .5, y + .5, w - 1, h - 1, r - .5); cairo_set_line_width(c, 1); if (ui_look.t->light) cairo_set_source_rgba(c, 0, 0, 0, .12); else cairo_set_source_rgba(c, 1, 1, 1, .11); cairo_stroke(c);
+}
+static inline double ui_width(cairo_t *c, const char *s, double px, int weight);
 
 /* A cell cut on the diagonal: leans right, top edge shifted by h*SLANT. */
 static inline void ui_slab(cairo_t *c, double x, double y, double w, double h) {
@@ -58,6 +71,8 @@ static inline double ui_text(cairo_t *c, const char *s, double x, double cy, dou
     g_object_unref(l);
     return w;
 }
+
+static inline double ui_width(cairo_t *c, const char *s, double px, int weight) { return ui_text(c, s, -9000, -9000, 0, px, weight, C_TEXT); }
 
 /* The K mark in a box of side s: a slab and two cuts. */
 static inline void ui_mark(cairo_t *c, double x, double y, double s) {

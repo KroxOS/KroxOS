@@ -15,25 +15,25 @@
 #define gtk_widget_set_tooltip_text(w, s) gtk_widget_set_tooltip_text(w, T(s))
 #define gtk_combo_box_text_append(c, i, s) gtk_combo_box_text_append(c, i, T(s))
 static const char krox_css[] =
-"* { font-family: 'Barlow Semi Condensed'; font-size: 15px; outline-style: none; -gtk-icon-style: symbolic; }"
+"* { font-family: 'Barlow Semi Condensed'; font-size: 14.5px; outline-style: none; -gtk-icon-style: symbolic; }"
 "window, dialog, .background { background: @base; color: @fg; }"
-"label { color: @fg; } progressbar trough { background: @line; border: none; border-radius: 0; min-height: 8px; } progressbar progress { background: @accent; border: none; border-radius: 0; min-height: 8px; } switch { background: @line; border: none; border-radius: 0; } switch:checked { background: @accent; } switch slider { background: @fg; border: none; border-radius: 0; box-shadow: none; } .swatch { padding: 0; } .swatch:checked { border-color: @fg; } .muted, .muted label { color: @muted; } .big { font-size: 26px; font-weight: 700; } .huge { font-size: 44px; font-weight: 700; }"
+"label { color: @fg; } progressbar trough { background: @line; border: none; border-radius: 4px; min-height: 8px; } progressbar progress { background: @accent; border: none; border-radius: 4px; min-height: 8px; } switch { background: @line; border: none; border-radius: 0; } switch:checked { background: @accent; } switch slider { background: @fg; border: none; border-radius: 0; box-shadow: none; } .swatch { padding: 0; } .swatch:checked { border-color: @fg; } .muted, .muted label { color: @muted; } .big { font-size: 26px; font-weight: 700; } .huge { font-size: 44px; font-weight: 700; }"
 "label:disabled { color: @muted; }"
-"button { background: @raised; color: @fg; border: 1px solid @line; border-radius: 0; box-shadow: none; text-shadow: none; padding: 6px 14px; font-weight: 600; min-height: 22px; }"
+"button { background: @raised; color: @fg; border: 1px solid @line; border-radius: 9px; box-shadow: none; text-shadow: none; padding: 6px 14px; font-weight: 600; min-height: 22px; }"
 "button:hover { background: @line; } button:active, button:checked, button.go { background: @accent; border-color: @accent; color: @on; } button.go:hover { background: @accenthi; }"
 "button:disabled { color: @muted; background: @panel; } button:focus { border-color: @accenthi; }"
 "button.flat { background: none; border-color: transparent; padding: 6px 9px; } button.flat:hover { background: @line; }"
-"entry { background: @panel; color: @fg; border: 1px solid @line; border-radius: 0; box-shadow: none; caret-color: @accenthi; padding: 5px 10px; min-height: 22px; } entry:focus { border-color: @accent; }"
+"entry { background: @panel; color: @fg; border: 1px solid @line; border-radius: 9px; box-shadow: none; caret-color: @accenthi; padding: 5px 10px; min-height: 22px; } entry:focus { border-color: @accent; }"
 "entry selection, label selection { background: @accent; color: @on; }"
 "list, treeview.view, scrolledwindow, viewport { background: @base; color: @fg; border: none; }"
 "treeview.view:hover { background: @panel; } treeview.view:selected, list row:selected { background: @accent; color: @on; }"
 "treeview.view header button { background: @base; border: none; border-bottom: 1px solid @line; color: @muted; padding: 4px 8px; }"
-".side, .side list { background: @panel; } .side row { padding: 8px 14px; } .side row:hover { background: @raised; } .side row:selected, .side row:selected label, .side row:selected image { background: @accent; color: @on; } button:checked label, button.go label, button:active label { color: @on; }"
+".side, .side list { background: @panel; } .side row { padding: 8px 12px; margin: 1px 8px; border-radius: 9px; } .side row:hover { background: @raised; } .side row:selected, .side row:selected label, .side row:selected image { background: @accent; color: @on; } button:checked label, button.go label, button:active label { color: @on; }"
 ".side row.head { padding: 16px 14px 4px 14px; } .bar { background: @panel; padding: 8px; border-bottom: 1px solid @line; } .foot { background: @panel; padding: 6px 14px; }"
-"menu { background: @panel; border: 1px solid @line; padding: 4px 0; } menuitem { padding: 7px 16px; color: @fg; } menuitem:hover, menuitem:hover label { background: @accent; color: @on; } menuitem:disabled { color: @muted; }"
-"scrollbar { background: transparent; border: none; } scrollbar slider { background: @line; border-radius: 0; min-width: 6px; min-height: 30px; } scrollbar slider:hover { background: @accent; }"
-"scale trough { background: @line; border: none; border-radius: 0; min-height: 6px; } scale highlight { background: @accent; border: none; border-radius: 0; } scale slider { background: @fg; border: none; border-radius: 0; min-width: 12px; min-height: 20px; box-shadow: none; }"
-"combobox button { padding: 4px 12px; } separator { background: @line; } infobar, infobar > revealer > box { background: @raised; border: none; } tooltip { background: @raised; border-radius: 0; }";
+"menu { background: @panel; border: 1px solid @line; padding: 6px; } menuitem { border-radius: 7px; } menuitem { padding: 7px 16px; color: @fg; } menuitem:hover, menuitem:hover label { background: @accent; color: @on; } menuitem:disabled { color: @muted; }"
+"scrollbar { background: transparent; border: none; } scrollbar slider { background: @line; border-radius: 4px; min-width: 6px; min-height: 30px; } scrollbar slider:hover { background: @accent; }"
+"scale trough { background: @line; border: none; border-radius: 3px; min-height: 6px; } scale highlight { background: @accent; border: none; border-radius: 3px; } scale slider { background: @fg; border: none; border-radius: 9px; min-width: 18px; min-height: 18px; box-shadow: none; }"
+"combobox button { padding: 4px 12px; } separator { background: @line; } infobar, infobar > revealer > box { background: @raised; border: none; } tooltip { background: @raised; border-radius: 8px; }";
 
 
 static GtkCssProvider *krox_prov;

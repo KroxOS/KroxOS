@@ -5,7 +5,7 @@ start([B + 'krox-wm']); start([B + 'krox-bar']); time.sleep(.6); f = start([B + 
 def key(*k): sh('xdotool key --delay 60 ' + ' '.join(k)); time.sleep(.5)
 def pick(n): # click the row, folders first, then names as the app sorts them
     l = sorted(os.listdir(D), key=lambda f: (not os.path.isdir(D + '/' + f), f))
-    sh(f"xdotool mousemove 500 {140 + 34 * l.index(n)} click 1"); time.sleep(.4);
+    g = sh("wmctrl -lG | grep Downloads").split(); y = int(sh(f"xwininfo -id {g[0]} | awk '/Absolute upper-left Y/{{print $4}}'")); sh(f"xdotool mousemove 500 {y + 93 + 34 * l.index(n)} click 1"); time.sleep(.4);
 pick('b.txt'); key('ctrl+c'); key('ctrl+v'); ok('copy next to itself gets a new name', until(lambda: os.path.exists(D + '/b (2).txt')))
 key('F2'); sh('xdotool key ctrl+a'); sh("xdotool type 'yeni.txt'"); key('Return'); ok('rename', until(lambda: 'yeni.txt' in os.listdir(D)))
 time.sleep(.5); key('Delete'); ok('delete goes to the Trash', until(lambda: os.listdir(H + '/.local/share/Trash/files') == ['yeni.txt']))

@@ -5,7 +5,7 @@
 #include <string.h>
 #include "theme.h"
 static GtkWidget *win, *stack, *back, *next, *steps, *name_e, *kb, *disk_h, *disk_t, *disk_ok, *bar, *work_t, *end_h, *end_t;
-static char state[64]; static gboolean tr = TRUE, busy, done, failed, update; static const char *theme = "kor"; static int at;
+static char state[64]; static gboolean tr = TRUE, busy, done, failed, update; static const char *theme = "obsidian"; static int at;
 enum { P_LANG, P_NAME, P_LOOK, P_DISK, P_WORK, P_END, NPAGE };
 static const char *const ids[NPAGE] = { "lang", "name", "look", "disk", "work", "end" };
 static const char *const step_names[] = { "Language", "You", "Colours", "Disk", "Install" };
