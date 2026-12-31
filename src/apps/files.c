@@ -66,7 +66,7 @@ static void load(void) {
         cnt++; g_free(p); g_free(disp); g_free(size); g_free(date);
     }
     g_dir_close(q); g_hash_table_destroy(keep);
-    char *t = cnt ? g_strdup_printf("%d item%s%s", cnt, cnt == 1 ? "" : "s", access(cwd, W_OK) ? ", read-only" : "") : g_strdup("This folder is empty");
+    char *t = cnt ? g_strdup_printf(cnt == 1 ? T("%d item%s") : T("%d items%s"), cnt, access(cwd, W_OK) ? T(", read-only") : "") : g_strdup("This folder is empty");
     gtk_label_set_text(GTK_LABEL(foot), t); g_free(t);
 }
 static gboolean later(gpointer u) { (void)u; pending = 0; load(); return FALSE; }
@@ -142,7 +142,7 @@ static void on_activate(GtkTreeView *t, GtkTreePath *tp, GtkTreeViewColumn *c, g
 
 /* ---- changing files ---- */
 static char *ask_name(const char *head, const char *old, const char *yes) {
-    GtkWidget *dl = gtk_dialog_new_with_buttons(head, GTK_WINDOW(win), GTK_DIALOG_MODAL, "Cancel", GTK_RESPONSE_CANCEL, NULL), *e = gtk_entry_new(), *box = gtk_dialog_get_content_area(GTK_DIALOG(dl));
+    GtkWidget *dl = gtk_dialog_new_with_buttons(T(head), GTK_WINDOW(win), GTK_DIALOG_MODAL, T("Cancel"), GTK_RESPONSE_CANCEL, NULL), *e = gtk_entry_new(), *box = gtk_dialog_get_content_area(GTK_DIALOG(dl));
     krox_cls(gtk_dialog_add_button(GTK_DIALOG(dl), yes, GTK_RESPONSE_OK), "go"); gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
     gtk_container_set_border_width(GTK_CONTAINER(box), 18); gtk_box_set_spacing(GTK_BOX(box), 14); gtk_entry_set_text(GTK_ENTRY(e), old); gtk_entry_set_width_chars(GTK_ENTRY(e), 36); gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);
     gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0); gtk_widget_show_all(dl); gtk_widget_grab_focus(e);
@@ -296,7 +296,7 @@ static int cmp(GtkTreeModel *m, GtkTreeIter *a, GtkTreeIter *b, gpointer by) {
     char *x, *y; gtk_tree_model_get(m, a, C_NAME, &x, -1); gtk_tree_model_get(m, b, C_NAME, &y, -1); char *p = g_utf8_collate_key_for_filename(x, -1), *q = g_utf8_collate_key_for_filename(y, -1); int r = strcmp(p, q); g_free(x); g_free(y); g_free(p); g_free(q); return r;
 }
 static GtkTreeViewColumn *col(const char *t, int c, int sort, int w) {
-    GtkCellRenderer *r = gtk_cell_renderer_text_new(); GtkTreeViewColumn *v = gtk_tree_view_column_new(); gtk_tree_view_column_set_title(v, t);
+    GtkCellRenderer *r = gtk_cell_renderer_text_new(); GtkTreeViewColumn *v = gtk_tree_view_column_new(); gtk_tree_view_column_set_title(v, T(t));
     if (c == C_NAME) { GtkCellRenderer *i = gtk_cell_renderer_pixbuf_new(); g_object_set(i, "xpad", 8, NULL); gtk_tree_view_column_pack_start(v, i, FALSE); gtk_tree_view_column_add_attribute(v, i, "icon-name", C_ICON); g_object_set(r, "ellipsize", PANGO_ELLIPSIZE_END, NULL); gtk_tree_view_column_set_expand(v, TRUE); }
     g_object_set(r, "ypad", 7, NULL); if (c == C_SIZE) g_object_set(r, "xalign", 1.0, NULL);
     gtk_tree_view_column_pack_start(v, r, TRUE); gtk_tree_view_column_add_attribute(v, r, "text", c); gtk_tree_view_column_set_sort_column_id(v, sort); gtk_tree_view_column_set_min_width(v, w); gtk_tree_view_append_column(GTK_TREE_VIEW(tree), v); return v;

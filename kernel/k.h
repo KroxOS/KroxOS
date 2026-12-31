@@ -48,12 +48,13 @@ static inline void ldel(List *x) { x->n->p = x->p; x->p->n = x->n; x->n = x->p =
 #define EACH(it, h) for (List *it = (h)->n, *it##_n = it->n; it != (h); it = it##_n, it##_n = it->n)
 
 /* ---- memory ---- */
-void pmm_init(u64 mb); u64 palloc(void); u64 pallocz(void); void pref(u64 p); void pput(u64 p); u32 pcount(u64 p); u64 pcontig(u32 n);
+void pmm_init(u64 mb); u64 palloc(void); u64 pallocz(void); void pref(u64 p); void pput(u64 p); u32 pcount(u64 p); u64 pcontig(u32 n); void pmm_give(u64 p, u64 len); bool mem_want(u64 pages);
+void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
 extern u64 mem_total, mem_free; void *kmalloc(size_t); void *kzalloc(size_t); void kfree(void *); void *krealloc(void *, size_t); size_t ksize(void *);
 struct Node; struct File;
 typedef struct { u64 a, e; u32 prot, flags; struct Node *n; u64 off; u64 phys; } Vma;   /* phys: device memory */
 typedef struct Mm { int ref; u64 cr3; Vma *v; int nv, cap; u64 brk0, brk, hint, stack_lo; u64 rss, arg0, arg1, env0, env1; } Mm;
-enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_WC = 1 << 3 | 0, PTE_COW = 1 << 9, PTE_DEV = 1 << 10 };
+enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_WC = 1 << 3 | 0, PTE_IMG = 1 << 9 /* a page of the system image: may be dropped */, PTE_DEV = 1 << 10 };
 #define PTE_NX (1ul << 63)
 Mm *mm_new(void); Mm *mm_fork(Mm *); void mm_put(Mm *); void mm_use(Mm *); int mm_fault(Mm *, u64 addr, bool write, bool exec); Vma *vma_at(Mm *, u64);
 i64 mm_map(Mm *, u64 addr, u64 len, u32 prot, u32 flags, struct Node *, u64 off, u64 phys); i64 mm_unmap(Mm *, u64, u64); i64 mm_protect(Mm *, u64, u64, u32); i64 mm_remap(Mm *, u64, u64, u64, u32, u64); u64 mm_phys(Mm *, u64);
@@ -71,7 +72,7 @@ typedef struct Went { List l; struct Thread *t; bool *hit; struct Epi *ep; } Wen
 typedef struct { u64 h, flags, restorer, mask; } Sigact;
 typedef struct { i32 signo, err, code, pad; union { struct { i32 pid, uid, status, pad2; i64 ut, st; } k; u64 addr; struct { i32 pid, uid; u64 val; } q; struct { i32 tid, over; u64 val; } t; u8 raw[112]; }; } Siginfo;
 typedef struct { int ref; Sigact a[65]; } Sighand;
-typedef struct { int ref; struct File **f; u8 *cloexec; int n; } Fdt;
+typedef struct { int ref; struct File **f; u8 *cloexec; int n, low; } Fdt;     /* low: every number below is taken */
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
@@ -117,13 +118,13 @@ typedef struct Ops {
 } Ops;
 typedef struct Node {
     int ref; u32 mode, uid, gid, nlink; u64 ino, size, rdev; Ts at, mt, ct; List kids; struct Node *parent; Dent *dent;      /* folders */
-    u64 *pages; u64 npages; const u8 *base; u64 basesz;                                                                  /* files: changed pages, and the packed original */
+    u64 *pages; u64 npages; u64 base, basesz;                                                                            /* files: changed pages, and the packed original */
     char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks;
 } Node;
 typedef struct File { bool watched; int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
 void fs_init(const u8 *img, u64 len); Node *node_new(u32 mode); void node_put(Node *); static inline Node *node_get(Node *n) { n->ref++; return n; }
 i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dir, char *last); Node *mkpath(const char *path, u32 mode); Node *mkdev(const char *path, u32 mode, u32 rdev, const Ops *); Node *mkgen(const char *path, i64 (*g)(Node *, char *, size_t)); Node *mktext(const char *path, const char *text); Node *dir_find(Node *, const char *, size_t); i64 dir_add(Node *, const char *, Node *); void dir_del(Dent *);
-i64 node_read(Node *, void *, size_t, u64 off, bool user); i64 node_write(Node *, const void *, size_t, u64 off, bool user); i64 node_resize(Node *, u64); u64 node_page(Node *, u64 idx, bool write); char *node_path(Node *, char *buf, size_t);
+i64 node_read(Node *, void *, size_t, u64 off, bool user); i64 node_write(Node *, const void *, size_t, u64 off, bool user); i64 node_resize(Node *, u64); u64 node_page(Node *, u64 idx, bool write); bool node_img(Node *, u64 idx); char *node_path(Node *, char *buf, size_t);
 File *file_new(const Ops *, void *priv, u32 flags); void file_put(File *); static inline File *file_get(File *f) { f->ref++; return f; } File *fd_file(int fd); int fd_add(File *, bool cloexec, int min); i64 fd_close(int); Fdt *fdt_copy(Fdt *); void fdt_put(Fdt *);
 i64 file_open(int dfd, const char *path, u32 flags, u32 mode, File **out); i64 sys_poll_core(void *fds, u64 n, u64 deadline);
 extern Node *root; void dev_init(void); void procfs_init(void);

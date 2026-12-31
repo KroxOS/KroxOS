@@ -1,5 +1,5 @@
 from lib import *
-screen(73); H = tempfile.mkdtemp(); os.environ.update(HOME=H, XDG_DATA_HOME=H + '/.local/share', GTK_A11Y='none'); D = H + '/Downloads'; os.makedirs(D + '/klasör')
+screen(73); H = tempfile.mkdtemp(); os.environ.update(KROX_LANG='en', HOME=H, XDG_DATA_HOME=H + '/.local/share', GTK_A11Y='none'); D = H + '/Downloads'; os.makedirs(D + '/klasör')
 open(D + '/not ığ.txt', 'w').write('merhaba'); open(D + '/b.txt', 'w').write('b'); subprocess.run(['zip', '-q', 'app.zip', 'b.txt'], cwd=D); open(D + '/bad.zip', 'w').write('nope'); os.system(f"convert -size 60x40 xc:red '{D}/pic.png'")
 start([B + 'krox-wm']); start([B + 'krox-bar']); time.sleep(.6); f = start([B + 'krox-files', D]); ok('Files opens', until(lambda: 'Downloads' in sh('wmctrl -l'))); time.sleep(1); shot('/tmp/files.png')
 def key(*k): sh('xdotool key --delay 60 ' + ' '.join(k)); time.sleep(.5)

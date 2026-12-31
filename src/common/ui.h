@@ -6,13 +6,14 @@
 #include <stdbool.h>
 
 #include "theme_data.h"
+#include "tr.h"
 
 typedef struct { double r, g, b; } Col;
 static Col C_BASE, C_PANEL, C_RAISED, C_LINE, C_TEXT, C_MUTED, C_RED, C_REDHI, C_ON; /* C_RED is the accent, whatever its colour */
 static Look ui_look;
 static inline Col ui_hex(unsigned h) { return (Col){ ((h >> 16) & 255) / 255.0, ((h >> 8) & 255) / 255.0, (h & 255) / 255.0 }; }
 static inline void ui_load(void) {
-    ui_look = krox_look(); const Theme *t = ui_look.t;
+    krox_lang_load(); ui_look = krox_look(); const Theme *t = ui_look.t;
     C_BASE = ui_hex(t->base); C_PANEL = ui_hex(t->panel); C_RAISED = ui_hex(t->raised); C_LINE = ui_hex(t->line);
     C_TEXT = ui_hex(t->text); C_MUTED = ui_hex(t->muted); C_RED = ui_hex(t->accent); C_REDHI = ui_hex(t->accenthi); C_ON = ui_hex(t->on);
 }
@@ -47,7 +48,7 @@ static inline double ui_text(cairo_t *c, const char *s, double x, double cy, dou
         pango_layout_set_width(l, (int)(maxw * PANGO_SCALE));
         pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
     }
-    pango_layout_set_text(l, s, -1);
+    pango_layout_set_text(l, T(s), -1);
     int w, h;
     pango_layout_get_pixel_size(l, &w, &h);
     ui_col(c, k);

@@ -2,7 +2,18 @@
 #ifndef KROX_THEME_H
 #define KROX_THEME_H
 #include <gtk/gtk.h>
-#include "../common/theme_data.h"
+#include "../common/tr.h"
+/* everything written on a widget passes through the word list */
+#define gtk_label_new(s) gtk_label_new(T(s))
+#define gtk_label_set_text(l, s) gtk_label_set_text(l, T(s))
+#define gtk_button_new_with_label(s) gtk_button_new_with_label(T(s))
+#define gtk_check_button_new_with_label(s) gtk_check_button_new_with_label(T(s))
+#define gtk_menu_item_new_with_label(s) gtk_menu_item_new_with_label(T(s))
+#define gtk_window_set_title(w, s) gtk_window_set_title(w, T(s))
+#define gtk_dialog_add_button(d, s, r) gtk_dialog_add_button(d, T(s), r)
+#define gtk_stack_add_titled(k, w, i, s) gtk_stack_add_titled(k, w, i, T(s))
+#define gtk_widget_set_tooltip_text(w, s) gtk_widget_set_tooltip_text(w, T(s))
+#define gtk_combo_box_text_append(c, i, s) gtk_combo_box_text_append(c, i, T(s))
 static const char krox_css[] =
 "* { font-family: 'Barlow Semi Condensed'; font-size: 15px; outline-style: none; -gtk-icon-style: symbolic; }"
 "window, dialog, .background { background: @base; color: @fg; }"

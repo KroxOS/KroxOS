@@ -214,7 +214,7 @@ static void paint_wall(void) {
     GC g = XCreateGC(d, wall, 0, NULL); XCopyArea(d, bg, wall, g, 0, 0, (unsigned)wsw, (unsigned)wsh, 0, 0); XFreeGC(d, g); cairo_t *k = on_pix(wall);
     for (int i = 0; i < nitem; i++) draw_item(k, i);
     if (hint) { /* until the menu was opened once */
-        const char *t = "Every app is here. Click, or press the Windows key"; double y = my + mh - BARH - 58, w = ui_text(k, t, -4000, -4000, 0, 17, 600, C_ON) + 40;
+        static char hi[256]; const char *t = T("Every app is here. Click, or press the Windows key"); { char np[600], nm[80] = ""; snprintf(np, sizeof np, "%s/.config/krox/name", getenv("HOME") ? getenv("HOME") : ""); FILE *nf = fopen(np, "r"); if (nf) { if (fgets(nm, sizeof nm, nf)) nm[strcspn(nm, "\n")] = 0; fclose(nf); utf8_fix(nm); } if (nm[0]) { snprintf(hi, sizeof hi, T("Welcome, %s!  %s"), nm, t); t = hi; } } double y = my + mh - BARH - 58, w = ui_text(k, t, -4000, -4000, 0, 17, 600, C_ON) + 40;
         ui_col(k, C_RED); cairo_rectangle(k, mx + 14, y, w, 38); cairo_fill(k); cairo_move_to(k, mx + 32, y + 38); cairo_line_to(k, mx + 50, y + 38); cairo_line_to(k, mx + 36, y + 52); cairo_close_path(k); cairo_fill(k); ui_text(k, t, mx + 34, y + 19, 0, 17, 600, C_ON);
     }
     cairo_destroy(k); XSync(d, False); XClearWindow(d, desk); XFlush(d);
@@ -266,7 +266,7 @@ static void draw_bar(void) {
     ui_mark(k, 27, 12, 20); ui_col(k, C_ON); cairo_fill(k); add_cell(0, 86, C_LAUNCH);
     /* facts, right to left */
     double r = mw - 6; time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
-    strftime(b, sizeof b, "%H:%M", &tm); strftime(b2, sizeof b2, "%a %d %b", &tm); r = cell(k, r, b, b2, C_TEXT, C_CLOCK);
+    strftime(b, sizeof b, "%H:%M", &tm); strftime(b2, sizeof b2, "%a %d %b", &tm); if (krox_lang) { static const char *gn[] = { "Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt" }, *ay[] = { "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara" }; snprintf(b2, sizeof b2, "%d %s %s", tm.tm_mday, ay[tm.tm_mon], gn[tm.tm_wday]); } r = cell(k, r, b, b2, C_TEXT, C_CLOCK);
     int bt = battery(); if (bt >= 0) { snprintf(b, sizeof b, "%d%%", bt); r = cell(k, r, b, "Battery", bt < 15 ? C_REDHI : C_TEXT, C_BAT); }
     int ns = net_state(); r = cell(k, r, ns == 2 ? "Wi-Fi" : ns ? "Online" : "Offline", NULL, ns ? C_TEXT : C_MUTED, C_NET);
     if (volume >= 0) { snprintf(b, sizeof b, muted ? "Muted" : "%d%%", volume); r = cell(k, r, b, "Sound", muted ? C_MUTED : C_TEXT, C_VOL); }
@@ -330,7 +330,7 @@ static void load_dir(const char *dir) {
             else if (!strcmp(line, "Terminal=true")) a.term = true;
             else if (!strcmp(line, "Type=Application")) app = true;
         }
-        fclose(f); utf8_fix(a.name); utf8_fix(a.hint);
+        fclose(f); utf8_fix(a.name); utf8_fix(a.hint); { char q[2][96]; snprintf(q[0], 96, "%s", T(a.name)); snprintf(q[1], 96, "%s", T(a.hint)); snprintf(a.name, sizeof a.name, "%s", q[0]); snprintf(a.hint, sizeof a.hint, "%s", q[1]); }
         snprintf(a.file, sizeof a.file, "%.90s", e->d_name);
         if (!app || hide || !a.name[0] || !a.exec[0]) continue;
         fold(a.key, a.name, sizeof a.key); bool dup = false;
@@ -534,7 +534,7 @@ int main(void) {
             if (e.type == Expose) { if (e.xexpose.window == menu) { if (open_) draw_menu(); } else dirty = true; }
             else if (e.type == PropertyNotify) {
                 Atom p = e.xproperty.atom;
-                if (p == a_look && e.xproperty.window == root) { ui_load(); XSetWindowBackground(d, bar, ui_look.t->base); XSetWindowBackground(d, menu, ui_look.t->panel); paint_bg(); dirty = true; if (open_) draw_menu(); }
+                if (p == a_look && e.xproperty.window == root) { ui_load(); load_apps(); XSetWindowBackground(d, bar, ui_look.t->base); XSetWindowBackground(d, menu, ui_look.t->panel); paint_bg(); dirty = true; if (open_) draw_menu(); }
                 if (p == a_icon) for (int i = 0; i < nwin; i++) if (wins[i].w == e.xproperty.window) { if (wins[i].icon) cairo_surface_destroy(wins[i].icon); wins[i].icon = win_icon(wins[i].w); dirty = true; }
                 if (p == a_list || p == a_active || p == a_state || p == a_name || p == XA_WM_NAME) { read_wins(); dirty = true; }
             } else if (e.type == ButtonPress) { if (open_) menu_click(&e.xbutton); else if (e.xbutton.window == bar) bar_click(&e.xbutton); else if (e.xbutton.window == desk) desk_click(&e.xbutton); }

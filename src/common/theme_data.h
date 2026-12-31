@@ -14,15 +14,16 @@ static const Theme krox_themes[] = {
     { "gunduz","G\xc3\xbcnd\xc3\xbcz", 0xece9e8, 0xf8f6f5, 0xffffff, 0xcfc8c6, 0x1d1718, 0x685d5e, 0xc80f26, 0xe0243a, 0xffffff },
 };
 enum { KROX_NTHEMES = sizeof krox_themes / sizeof *krox_themes };
-typedef struct { const Theme *t; char wall[512]; int anim; } Look;
+typedef struct { const Theme *t; char wall[512]; int anim, tr; } Look;   /* tr: Turkish, else English */
 static inline void krox_look_path(char *b, size_t n) { const char *h = getenv("HOME"); snprintf(b, n, "%s/.config/krox/look", h ? h : ""); }
 static inline Look krox_look(void) {
-    Look l = { &krox_themes[0], "", 1 }; char p[600], s[600]; krox_look_path(p, sizeof p); FILE *f = fopen(p, "r");
+    Look l = { &krox_themes[0], "", 1, 1 }; char p[600], s[600]; krox_look_path(p, sizeof p); FILE *f = fopen(p, "r");
     while (f && fgets(s, sizeof s, f)) {
         s[strcspn(s, "\n")] = 0;
         if (!strncmp(s, "theme=", 6)) { for (int i = 0; i < KROX_NTHEMES; i++) if (!strcmp(s + 6, krox_themes[i].id)) l.t = &krox_themes[i]; }
         else if (!strncmp(s, "wall=", 5)) snprintf(l.wall, sizeof l.wall, "%.510s", s + 5);
         else if (!strncmp(s, "anim=", 5)) l.anim = s[5] != '0';
+        else if (!strncmp(s, "lang=", 5)) l.tr = !strcmp(s + 5, "tr");
     }
     if (f) fclose(f);
     return l;

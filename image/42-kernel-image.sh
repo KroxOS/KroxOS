@@ -4,4 +4,4 @@ set -e; cd "$(dirname "$0")"; ROOT=$1 EXTRA=$2 WORK=$3 OUT=$4; : "${ROOT:?}" "${
 [ -e "$WORK" ] && { echo "$WORK exists already" >&2; exit 1; }
 python3 40-kernel-root.py "$ROOT" "$EXTRA" "$WORK"
 python3 41-kernel-wine.py "$ROOT" "$WORK" kernel-wine.list
-python3 ../kernel/mkimg.py "$WORK" "$OUT"
+python3 ../kernel/mkimg.py "$WORK" "$OUT" "${OUT%.img}.idx"

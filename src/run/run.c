@@ -60,7 +60,7 @@ static gboolean toast_tick(gpointer left) {
 }
 static int toast(const char *name) {
     if (!gtk_init_check(NULL, NULL)) return 0;
-    krox_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf("Opening %s", name); int left = 360;
+    krox_theme(); GtkWidget *w = gtk_window_new(GTK_WINDOW_POPUP), *l; char *t = g_strdup_printf(T("Opening %s"), name); int left = 360;
     l = gtk_label_new(t); g_free(t); gtk_label_set_ellipsize(GTK_LABEL(l), PANGO_ELLIPSIZE_MIDDLE); gtk_label_set_max_width_chars(GTK_LABEL(l), 50);
     gtk_container_set_border_width(GTK_CONTAINER(w), 16); gtk_container_add(GTK_CONTAINER(w), l);
     GdkMonitor *m = gdk_display_get_primary_monitor(gdk_display_get_default()); if (!m) m = gdk_display_get_monitor(gdk_display_get_default(), 0);
@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     case PE_NOREAD: why = "The file cannot be read. It may have been moved, or the USB stick was pulled out."; break;
     default: break;
     }
-    if (why) { char *h = g_strdup_printf("%s cannot be opened", shown); explain(h, why); return 1; }
+    if (why) { char *h = g_strdup_printf(T("%s cannot be opened"), shown); explain(h, why); return 1; }
 
     if (pe.console && !isatty(0) && !g_getenv("KROX_IN_TERM")) { /* a text program needs a terminal to be seen in */
         g_setenv("KROX_IN_TERM", "1", TRUE); char **a = g_new0(char *, (gsize)argc + 5); int n = 0;
@@ -142,13 +142,13 @@ int main(int argc, char **argv) {
     if (strstr(log->str, "explorer process failed to start")) { /* Wine gives its helper ten seconds; the first start from a slow stick can take longer. The second is quick. */
         const char *tries = g_getenv("KROX_TRY"); int n = tries ? atoi(tries) : 0;
         if (n < 3) { char t[12]; snprintf(t, sizeof t, "%d", n + 1); g_setenv("KROX_TRY", t, TRUE); if (user) g_setenv("WINEDLLOVERRIDES", user, TRUE); else g_unsetenv("WINEDLLOVERRIDES"); argv[1] = path; execvp("krox-run", argv); }
-        explain(g_strdup_printf("%s did not start", shown), "The computer or the stick was too slow this time. Try once more."); return code;
+        explain(g_strdup_printf(T("%s did not start"), shown), "The computer or the stick was too slow this time. Try once more."); return code;
     }
-    char *head = g_strdup_printf("%s did not start", shown), *text = NULL, *miss = strstr(log->str, "err:module:import_dll Library ");
+    char *head = g_strdup_printf(T("%s did not start"), shown), *text = NULL, *miss = strstr(log->str, "err:module:import_dll Library ");
     if (strstr(log->str, "KROX-NOWINE")) text = g_strdup("The part of the system that runs Windows programs is missing.");
-    else if (miss) { miss += strlen("err:module:import_dll Library "); size_t l = strcspn(miss, " \n"); text = g_strdup_printf("It needs %.*s, which is not on this system. If the program came as a .zip, extract all of it first. Otherwise install what the maker lists under requirements, often \"Visual C++ Redistributable\".", (int)l, miss); }
+    else if (miss) { miss += strlen("err:module:import_dll Library "); size_t l = strcspn(miss, " \n"); text = g_strdup_printf(T("It needs %.*s, which is not on this system. If the program came as a .zip, extract all of it first. Otherwise install what the maker lists under requirements, often \"Visual C++ Redistributable\"."), (int)l, miss); }
     else if (took < 20 && anticheat(dir)) text = g_strdup("It uses an anti-cheat that only accepts real Windows. That cannot be fixed from here.");
-    else if (took < 20) text = g_strdup_printf("It closed right after starting, with error %d. Not every Windows program works here yet; an older or 32-bit version sometimes does.", code);
+    else if (took < 20) text = g_strdup_printf(T("It closed right after starting, with error %d. Not every Windows program works here yet; an older or 32-bit version sometimes does."), code);
     if (text) explain(head, text);
     return code;
 }

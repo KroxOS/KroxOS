@@ -21,9 +21,9 @@ static char *friendly(int pid, const char *comm, uid_t uid, gboolean *sys) {
     if (g_str_has_suffix(low, ".exe") || strstr(comm, "wineserver") || strstr(comm, "winedevice")) {
         static const char *part[] = { "services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "explorer.exe", "rpcss.exe", "start.exe", "conhost.exe", "wineserver", "winemenubuilder.exe", "tabtip.exe" }; gboolean in = FALSE;
         for (gsize i = 0; i < G_N_ELEMENTS(part); i++) in |= strstr(low, part[i]) || strstr(comm, part[i]);
-        if (in) r = g_strdup("Windows support (closes by itself)"); else { char *b = strrchr(arg0, '\\'), *c = strrchr(arg0, '/'); r = g_strdup(b ? b + 1 : c ? c + 1 : arg0); }
+        if (in) r = g_strdup(T("Windows support (closes by itself)")); else { char *b = strrchr(arg0, '\\'), *c = strrchr(arg0, '/'); r = g_strdup(b ? b + 1 : c ? c + 1 : arg0); }
     }
-    for (gsize i = 0; !r && i < G_N_ELEMENTS(known); i++) if (g_str_has_prefix(comm, known[i][0])) { *sys = known[i][1][0] == '*'; r = g_strdup(known[i][1] + *sys); }
+    for (gsize i = 0; !r && i < G_N_ELEMENTS(known); i++) if (g_str_has_prefix(comm, known[i][0])) { *sys = known[i][1][0] == '*'; r = g_strdup(T(known[i][1] + *sys)); }
     if (!r) { static const char *own[] = { "bash", "nano", "htop", "python3", "curl", "apt" }; gboolean mine = FALSE; for (gsize i = 0; i < G_N_ELEMENTS(own); i++) mine |= !strcmp(comm, own[i]); if (!mine) *sys = *sys || !strncmp(arg0, "/usr/", 5) || !strncmp(arg0, "/lib", 4) || !strchr(arg0, '/'); r = g_strdup(comm); }
     g_free(low); g_free(cmd); return r;
 }
@@ -32,7 +32,7 @@ static gboolean refresh(gpointer u) {
     (void)u; char *s = NULL, buf[128]; double total = 0, idle = 0, cores = sysconf(_SC_NPROCESSORS_ONLN);
     if (g_file_get_contents("/proc/stat", &s, NULL, NULL)) { double v[8] = { 0 }; sscanf(s, "cpu %lf %lf %lf %lf %lf %lf %lf %lf", v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7); for (int i = 0; i < 8; i++) total += v[i]; idle = v[3] + v[4]; g_free(s); s = NULL; }
     static double lidle; double dt = total - last_total, busy = last_total && dt > 0 ? 1 - (idle - lidle) / dt : 0; lidle = idle; busy = CLAMP(busy, 0, 1);
-    if (g_file_get_contents("/proc/meminfo", &s, NULL, NULL)) { double t = field_kb(s, "MemTotal:"), a = field_kb(s, "MemAvailable:"); snprintf(buf, sizeof buf, "%.0f MB of %.0f MB", (t - a) / 1024, t / 1024); gtk_label_set_text(GTK_LABEL(raml), buf); gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ramb), t ? (t - a) / t : 0); g_free(s); }
+    if (g_file_get_contents("/proc/meminfo", &s, NULL, NULL)) { double t = field_kb(s, "MemTotal:"), a = field_kb(s, "MemAvailable:"); snprintf(buf, sizeof buf, T("%.0f MB of %.0f MB"), (t - a) / 1024, t / 1024); gtk_label_set_text(GTK_LABEL(raml), buf); gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(ramb), t ? (t - a) / t : 0); g_free(s); }
     snprintf(buf, sizeof buf, "%.0f%%", busy * 100); gtk_label_set_text(GTK_LABEL(cpul), buf); gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(cpub), busy);
     GHashTable *tasks = g_hash_table_new_full(g_str_hash, g_str_equal, NULL, task_free), *cur = g_hash_table_new_full(NULL, NULL, NULL, g_free); GDir *q = g_dir_open("/proc", 0, NULL); const char *n;
     while (q && (n = g_dir_read_name(q))) {
@@ -64,14 +64,14 @@ static gboolean force(gpointer p) { char *pids = p; char **v = g_strsplit(pids, 
 static void end(void) {
     char *n, *p; gboolean sys; if (!chosen(&n, &p, &sys)) return;
     if (sys) krox_say(GTK_WINDOW(win), "This one belongs to the system", "Ending it could stop the screen, the sound or the internet.", "OK", NULL);
-    else { char *h = g_strdup_printf("End %s?", n); if (krox_say(GTK_WINDOW(win), h, "What is not saved in it is lost.", "End it", "Keep") == GTK_RESPONSE_OK) { send(p, SIGTERM); g_timeout_add(1500, force, g_strdup(p));  } g_free(h); }
+    else { char *h = g_strdup_printf(T("End %s?"), n); if (krox_say(GTK_WINDOW(win), h, "What is not saved in it is lost.", "End it", "Keep") == GTK_RESPONSE_OK) { send(p, SIGTERM); g_timeout_add(1500, force, g_strdup(p));  } g_free(h); }
     g_free(n); g_free(p);
 }
 static gboolean show(GtkTreeModel *m, GtkTreeIter *it, gpointer u) { (void)u; gboolean s; gtk_tree_model_get(m, it, C_SYS, &s, -1); return all || !s; }
 static void on_all(GtkToggleButton *b, gpointer u) { (void)u; all = gtk_toggle_button_get_active(b); gtk_tree_model_filter_refilter(GTK_TREE_MODEL_FILTER(filt)); }
 static void on_sel(GtkTreeSelection *s, gpointer u) { (void)u; gtk_widget_set_sensitive(endb, gtk_tree_selection_count_selected_rows(s) > 0); }
 static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer u) { (void)w; (void)u; if (e->keyval == GDK_KEY_Delete) { end(); return TRUE; } if (e->keyval == GDK_KEY_Escape) { gtk_widget_destroy(win); return TRUE; } return FALSE; }
-static void col(const char *t, int c, int sort, gboolean wide) { GtkCellRenderer *r = gtk_cell_renderer_text_new(); g_object_set(r, "ypad", 8, "xpad", 8, "xalign", wide ? 0. : 1., "ellipsize", wide ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE, NULL); GtkTreeViewColumn *v = gtk_tree_view_column_new_with_attributes(t, r, "text", c, NULL); gtk_tree_view_column_set_expand(v, wide); gtk_tree_view_column_set_min_width(v, wide ? 200 : 100); gtk_tree_view_column_set_alignment(v, wide ? 0 : 1); (void)sort; gtk_tree_view_append_column(GTK_TREE_VIEW(tree), v); }
+static void col(const char *t, int c, int sort, gboolean wide) { GtkCellRenderer *r = gtk_cell_renderer_text_new(); g_object_set(r, "ypad", 8, "xpad", 8, "xalign", wide ? 0. : 1., "ellipsize", wide ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE, NULL); GtkTreeViewColumn *v = gtk_tree_view_column_new_with_attributes(T(t), r, "text", c, NULL); gtk_tree_view_column_set_expand(v, wide); gtk_tree_view_column_set_min_width(v, wide ? 200 : 100); gtk_tree_view_column_set_alignment(v, wide ? 0 : 1); (void)sort; gtk_tree_view_append_column(GTK_TREE_VIEW(tree), v); }
 static GtkWidget *meter(const char *t, GtkWidget **bar, GtkWidget **lab) { GtkWidget *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6), *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0); *lab = krox_cls(gtk_label_new(""), "big"); *bar = gtk_progress_bar_new(); GtkWidget *n = krox_cls(gtk_label_new(t), "muted"); gtk_widget_set_halign(n, GTK_ALIGN_START); gtk_widget_set_halign(*lab, GTK_ALIGN_START); gtk_box_pack_start(GTK_BOX(v), n, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(h), *lab, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(v), *bar, FALSE, FALSE, 0); return v; }
 int main(int argc, char **argv) {
     gtk_init(&argc, &argv); krox_theme(); last = g_hash_table_new_full(NULL, NULL, NULL, g_free); win = gtk_window_new(GTK_WINDOW_TOPLEVEL); gtk_window_set_title(GTK_WINDOW(win), "Task manager"); gtk_window_set_default_size(GTK_WINDOW(win), 620, 520); gtk_window_set_icon_name(GTK_WINDOW(win), "krox-tasks");

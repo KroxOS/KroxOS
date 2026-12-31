@@ -1,5 +1,5 @@
-/* Files: one tree in memory. The system image is not copied: files read straight from where GRUB put it,
-   and only pages that are written get their own copy. */
+/* Files: one tree in memory. The contents of the system image come from the disc page by page when they are needed
+   (disk.c); only pages that are written get their own copy. */
 #include "k.h"
 Node *root; static Dent *dhash[16384]; static u64 next_ino = 2;
 static Ts wall(void) { return ns_ts(boot_real + now_ns()); }
@@ -21,27 +21,32 @@ void dir_del(Dent *e) { u32 b = dh(e->dir, e->h); for (Dent **p = &dhash[b]; *p;
 
 /* ---- bytes ---- */
 static bool fits(Node *n, u64 np) { if (np <= n->npages) return true; if (np > 1ul << 26) return false; u64 c = MAX(np, n->npages * 2); u64 *p = kmalloc(c * 8); if (n->pages) memcpy(p, n->pages, n->npages * 8); memset(p + n->npages, 0, (c - n->npages) * 8); kfree(n->pages); n->pages = p; n->npages = c; return true; }
-/* The frame that holds page idx: its own copy, or the packed original. write: make a copy that may change. */
+/* Page idx still comes from the image: its number there is base + idx. */
+bool node_img(Node *n, u64 i) { return n->base && i * PG < n->basesz && !(i < n->npages && n->pages[i]); }
+/* The frame that holds page idx: its own copy, or the page of the image. write: make a copy that may change. */
 u64 node_page(Node *n, u64 i, bool w) {
     if (i < n->npages && n->pages[i]) return n->pages[i];
-    bool b = n->base && i * PG < n->basesz && !((u64)n->base & (PG - 1)); u64 bp = b ? V2P(n->base) + i * PG : 0; if (!w) return b && (i + 1) * PG <= UP(n->basesz, PG) ? bp : 0;
-    if (!fits(n, i + 1)) return 0;
+    bool b = n->base && i * PG < n->basesz; if (w && !fits(n, i + 1)) return 0;
+    u64 bp = b ? img_page(n->base + i, n->base, n->base + UP(n->basesz, PG) / PG) : 0; if (!w) return bp;
     u64 p; if (b) { p = palloc(); u64 k = MIN(PG, n->basesz - i * PG); memcpy(P2V(p), P2V(bp), k); if (k < PG) memset((u8 *)P2V(p) + k, 0, PG - k); } else p = pallocz();
     return n->pages[i] = p;
 }
 i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
     if (off >= n->size) return 0;
     len = MIN(len, n->size - off); size_t done = 0;
-    while (done < len) { u64 i = (off + done) / PG, o = (off + done) % PG, k; const void *s; static const u8 zero[PG];
-        if (!n->npages && n->base) { k = len - done; if (off + done >= n->basesz) { s = zero; k = MIN(k, PG); } else { k = MIN(k, n->basesz - off - done); s = n->base + off + done; } }
-        else { u64 p = node_page(n, i, false); k = MIN(PG - o, len - done); s = p ? (u8 *)P2V(p) + o : zero; }
-        if (user) { if (copy_out((u8 *)to + done, s, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)to + done, s, k);
+    while (done < len) { u64 i = (off + done) / PG, o = (off + done) % PG; static const u8 zero[PG];
+        if (unlikely(mem_free < 4096)) mem_want(4096);
+        u64 p = node_page(n, i, false), k = MIN(PG - o, len - done); const void *s = p ? (u8 *)P2V(p) + o : zero; int bad = 0;
+        if (p) pref(p);                                                        /* held: copying may need memory, and then pages are dropped */
+        if (user) bad = copy_out((u8 *)to + done, s, k); else memcpy((u8 *)to + done, s, k);
+        if (p) pput(p);
+        if (bad) return done ? (i64)done : -EFAULT;
         done += k; }
     return (i64)done;
 }
 i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
     size_t done = 0; if (n->seals & 8) return -EPERM;
-    while (done < len) { if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
+    while (done < len) { if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
         done += k; if (off + done > n->size) n->size = off + done; }
     n->mt = n->ct = wall(); return (i64)done;
@@ -55,7 +60,7 @@ i64 node_resize(Node *n, u64 sz) {
         for (u64 i = UP(sz, PG) / PG; i < n->npages; i++) if (n->pages[i]) { pput(n->pages[i]); n->pages[i] = 0; }
         if (sz % PG && sz / PG < n->npages && n->pages[sz / PG]) memset((u8 *)P2V(n->pages[sz / PG]) + sz % PG, 0, PG - sz % PG);
         if (sz < n->basesz) n->basesz = DOWN(sz, PG);
-        if (!n->basesz) n->base = NULL;
+        if (!n->basesz) n->base = 0;
     }
     n->size = sz; n->mt = n->ct = wall(); return 0;
 }
@@ -104,18 +109,19 @@ Node *mkpath(const char *path, u32 mode) { /* makes missing folders on the way *
 Node *mkdev(const char *path, u32 mode, u32 rdev, const Ops *o) { Node *n = mkpath(path, mode); n->mode = mode; n->rdev = rdev; n->ops = o; return n; }
 Node *mkgen(const char *path, i64 (*g)(Node *, char *, size_t)) { Node *n = mkpath(path, S_REG | 0444); n->gen = g; return n; }
 Node *mktext(const char *path, const char *t) { Node *n = mkpath(path, S_REG | 0644); node_resize(n, 0); node_write(n, t, strlen(t), 0, false); return n; }
-/* Image: "KROXIMG1", count, then records { parent, mode, uid, gid, mtime, size, data offset, name offset }; data on page borders. */
+/* Image: "KROXIMG2", count, 0, size of all, a number that tells images apart; then records { parent, mode, uid, gid, mtime, size,
+   data offset, name offset }, names, and the data on page borders. GRUB loads the whole image, or only the part before the data. */
 typedef struct { u32 parent, mode, uid, gid; u64 mtime, size, data; u32 name, hard; u64 pad; } Rec;
 void fs_init(const u8 *img, u64 len) {
-    root = node_new(S_DIR | 0755); root->parent = root; if (!img || len < 16 || memcmp(img, "KROXIMG1", 8)) { kprintf("No system image was given.\n"); return; }
-    u32 n = *(u32 *)(img + 8); const Rec *r = (const Rec *)(img + 16); Node **t = kmalloc((size_t)n * 8); t[0] = root;
+    root = node_new(S_DIR | 0755); root->parent = root; if (!img || len < 32 || memcmp(img, "KROXIMG2", 8)) { kprintf("No system image was given.\n"); return; }
+    u32 n = *(u32 *)(img + 8); const Rec *r = (const Rec *)(img + 32); u64 total = *(const u64 *)(img + 16); img_init(img, len, total); Node **t = kmalloc((size_t)n * 8); t[0] = root;
     for (u32 i = 1; i < n; i++) {
         if (r[i].hard) { t[i] = t[r[i].hard]; dir_add(t[r[i].parent], (const char *)img + r[i].name, t[i]); t[i]->nlink++; continue; }
         Node *x = t[i] = node_new(r[i].mode); x->uid = r[i].uid; x->gid = r[i].gid; x->mt = x->ct = x->at = (Ts){ (i64)r[i].mtime, 0 };
-        if ((x->mode & S_FMT) == S_REG) { x->size = x->basesz = r[i].size; x->base = r[i].size ? img + r[i].data : NULL; } else if ((x->mode & S_FMT) == S_LNK) { x->link = kmalloc(r[i].size + 1); memcpy(x->link, img + r[i].data, r[i].size); x->link[r[i].size] = 0; x->size = r[i].size; }
+        if ((x->mode & S_FMT) == S_REG) { x->size = x->basesz = r[i].size; x->base = r[i].size ? r[i].data / PG : 0; } else if ((x->mode & S_FMT) == S_LNK) { x->link = kmalloc(r[i].size + 1); memcpy(x->link, img + r[i].data, r[i].size); x->link[r[i].size] = 0; x->size = r[i].size; }
         dir_add(t[r[i].parent], (const char *)img + r[i].name, x); node_put(x);
     }
-    kfree(t); kprintf("System image: %u files, %lu MB, read in place\n", n, len >> 20);
+    kfree(t); kprintf("System image: %u files, %lu MB, %s\n", n, total >> 20, img_in_ram() ? "in memory" : "read when needed"); if (!img_in_ram()) pmm_give(V2P(img), len);
 }
 
 /* ---- open files ---- */
@@ -124,13 +130,13 @@ void epoll_forget(File *); void flock_drop(File *);
 void file_put(File *f) { if (--f->ref) return; epoll_forget(f); flock_drop(f); if (f->ops && f->ops->close) f->ops->close(f); if (f->n) node_put(f->n); kfree(f->text); kfree(f->path); kfree(f); }
 File *fd_file(int fd) { Fdt *t = cur->p->fd; return fd >= 0 && fd < t->n ? t->f[fd] : NULL; }
 int fd_add(File *f, bool ce, int min) {
-    Fdt *t = cur->p->fd; if ((u64)min >= cur->p->rl[7][0]) return -EINVAL; int i = min; while (i < t->n && t->f[i]) i++; if ((u64)i >= cur->p->rl[7][0]) return -EMFILE;
+    Fdt *t = cur->p->fd; if ((u64)min >= cur->p->rl[7][0]) return -EINVAL; int i = MAX(min, t->low); while (i < t->n && t->f[i]) i++; if (min <= t->low) t->low = i; if ((u64)i >= cur->p->rl[7][0]) return -EMFILE;
     if (i >= t->n) { int n = MAX(i + 1, MAX(16, t->n * 2)); File **a = kzalloc((size_t)n * 8); u8 *c = kzalloc((size_t)n); if (t->f) { memcpy(a, t->f, (size_t)t->n * 8); memcpy(c, t->cloexec, (size_t)t->n); kfree(t->f); kfree(t->cloexec); } t->f = a; t->cloexec = c; t->n = n; }
     t->f[i] = f; t->cloexec[i] = ce; return i;
 }
 void posix_unlock(Node *, Proc *);
-i64 fd_close(int fd) { File *f = fd_file(fd); if (!f) return -EBADF; cur->p->fd->f[fd] = NULL; if (f->n && f->n->locks) posix_unlock(f->n, cur->p); file_put(f); return 0; }
-Fdt *fdt_copy(Fdt *o) { Fdt *t = kmalloc(sizeof *t); int n = o->n; while (n && !o->f[n - 1]) n--; t->ref = 1; t->n = MAX(n, 16); t->f = kzalloc((size_t)t->n * 8); t->cloexec = kzalloc((size_t)t->n); for (int i = 0; i < n; i++) if (o->f[i]) { t->f[i] = file_get(o->f[i]); t->cloexec[i] = o->cloexec[i]; } return t; }
+i64 fd_close(int fd) { File *f = fd_file(fd); if (!f) return -EBADF; cur->p->fd->f[fd] = NULL; cur->p->fd->low = MIN(cur->p->fd->low, fd); if (f->n && f->n->locks) posix_unlock(f->n, cur->p); file_put(f); return 0; }
+Fdt *fdt_copy(Fdt *o) { Fdt *t = kmalloc(sizeof *t); int n = o->n; while (n && !o->f[n - 1]) n--; t->ref = 1; t->low = 0; t->n = MAX(n, 16); t->f = kzalloc((size_t)t->n * 8); t->cloexec = kzalloc((size_t)t->n); for (int i = 0; i < n; i++) if (o->f[i]) { t->f[i] = file_get(o->f[i]); t->cloexec[i] = o->cloexec[i]; } return t; }
 void fdt_put(Fdt *t) { if (--t->ref) return; for (int i = 0; i < t->n; i++) if (t->f[i]) { File *f = t->f[i]; t->f[i] = NULL; if (f->n && f->n->locks) posix_unlock(f->n, cur->p); file_put(f); } kfree(t->f); kfree(t->cloexec); kfree(t); }
 i64 fifo_open(File *);
 i64 file_open(int dfd, const char *path, u32 fl, u32 mode, File **out) {

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Install KroxOS
+Comment=Put it on a disk and keep your files
+Exec=krox-setup
+Icon=krox-setup

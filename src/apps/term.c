@@ -5,7 +5,7 @@
 static gboolean keep;
 static void on_exit_(VteTerminal *t, int st, gpointer w) {
     if (!keep) { gtk_widget_destroy(w); return; }
-    char *m = g_strdup_printf("\r\n\033[90mFinished%s. Press Enter to close.\033[0m\r\n", st ? " with an error" : "");
+    char *m = g_strdup_printf(T("\r\n\033[90mFinished%s. Press Enter to close.\033[0m\r\n"), st ? T(" with an error") : "");
     vte_terminal_feed(t, m, -1); g_free(m); g_object_set_data(G_OBJECT(t), "over", GINT_TO_POINTER(1));
 }
 static void on_spawn(VteTerminal *t, GPid p, GError *e, gpointer u) {

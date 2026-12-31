@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""mkimg.py FOLDER OUT : packs a folder so that the Krox kernel can use its files where they lie."""
+"""mkimg.py FOLDER OUT [INDEX] : packs a folder so that the Krox kernel can use its files where they lie.
+INDEX: the part before the data, which is all that has to be in memory from the start."""
 import hashlib, os, stat, struct, sys
-src, out = sys.argv[1:3]; recs = []; names = {}; blob = bytearray(); files = []; seen = {}
+src, out = sys.argv[1:3]; idx = sys.argv[3] if len(sys.argv) > 3 else None; recs = []; names = {}; blob = bytearray(); files = []; seen = {}
 def name(s):
     b = os.fsencode(s) + b'\0'
     if b not in names: names[b] = len(blob); blob.extend(b)
@@ -15,9 +16,9 @@ def add(path, parent, nm):
     elif stat.S_ISDIR(m):
         for e in sorted(os.listdir(path)): add(os.path.join(path, e), i, e)
 add(src, 0, '')
-head = 16 + 48 * len(recs) + 8 * len(recs); base = 16 + 56 * len(recs); data = (base + len(blob) + 4095) & ~4095; at = data
+base = 32 + 56 * len(recs); data = (base + len(blob) + 4095) & ~4095; at = data
 with open(out, 'wb') as f:
-    f.write(b'KROXIMG1' + struct.pack('<II', len(recs), 0)); body = []; same = {}
+    f.write(b'KROXIMG2' + bytes(24)); body = []; same = {}; every = hashlib.sha256()
     for p, m, u, g, t, size, what, n, hard in recs:
         off = 0
         if isinstance(what, tuple): off = base + what[1]
@@ -25,8 +26,11 @@ with open(out, 'wb') as f:
             h = hashlib.sha256(open(what, 'rb').read()).digest()      # the same content lies there once
             if h in same: off = same[h]
             else: off = same[h] = at; body.append((what, at)); at = (at + size + 4095) & ~4095
-        f.write(struct.pack('<IIIIQQQII', p, m, u, g, t, size, off, base + n, hard) + b'\0' * 8)
-    f.write(blob)
+        r = struct.pack('<IIIIQQQII', p, m, u, g, t, size, off, base + n, hard) + b'\0' * 8; f.write(r); every.update(r)
+        if what and not isinstance(what, tuple) and size: every.update(h)
+    f.write(blob); every.update(blob)
     for path, o in body: f.seek(o); f.write(open(path, 'rb').read())
-    f.truncate(at)
+    f.truncate(at); f.seek(8); f.write(struct.pack('<IIQ', len(recs), 0, at) + every.digest()[:8])
+if idx:
+    with open(out, 'rb') as f, open(idx, 'wb') as g: g.write(f.read(data))
 print(len(recs), 'files', at >> 20, 'MB')

@@ -88,7 +88,7 @@ void start_init(Thread *t, const char *path) {
 }
 i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if ((fl & 0x10000 && !(fl & 0x800)) || (fl & 0x800 && !(fl & 0x100))) return -EINVAL;
-    if (mem_free < (PRIV(cur->p) ? 3000 : 8192)) return -ENOMEM; if (nprocs > 4000 || (PRIV(cur->p) ? 0 : nprocs > 3500)) return -EAGAIN; if (!PRIV(cur->p) && !(fl & 0x10000)) { u64 k = 0; EACH(i, &procs) k += OF(i, Proc, all)->uid == cur->p->uid; if (k >= cur->p->rl[6][0]) return -EAGAIN; }
+    if (mem_free < 8192) mem_want(8192); if (mem_free < (PRIV(cur->p) ? 3000 : 8192)) return -ENOMEM; if (nprocs > 4000 || (PRIV(cur->p) ? 0 : nprocs > 3500)) return -EAGAIN; if (!PRIV(cur->p) && !(fl & 0x10000)) { u64 k = 0; EACH(i, &procs) k += OF(i, Proc, all)->uid == cur->p->uid; if (k >= cur->p->rl[6][0]) return -EAGAIN; }
     Proc *o = cur->p; Thread *t; stat_fork++;
     if (fl & 0x10000) t = thread_new(o, 0);
     else {

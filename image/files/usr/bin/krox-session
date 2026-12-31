@@ -7,9 +7,10 @@ keep() { # restart it if it dies, but not in a mad loop
 keep krox-wm &
 keep krox-bar &
 cut -d' ' -f1 /proc/uptime > /tmp/krox-ready
-setxkbmap -layout "tr,us" 2>/dev/null; xset -b s 900 dpms 900 900 900 2>/dev/null
+kb=$(cat "$HOME/.config/krox/keyboard" 2>/dev/null); setxkbmap -layout "${kb:-tr,us}" 2>/dev/null; xset -b s 900 dpms 900 900 900 2>/dev/null
 keep krox-comp &
 systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
 [ -x "$HOME/.krox-start" ] && "$HOME/.krox-start" &
 krox-preload &
+[ -d /run/krox/cd/krox/boot ] && krox-setup --auto &
 wait

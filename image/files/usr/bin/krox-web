@@ -3,4 +3,5 @@
 set -- --password-store=basic --no-first-run --no-default-browser-check "$@"
 grep -qs theme=gunduz "$HOME/.config/krox/look" || set -- --force-dark-mode "$@"
 ls /dev/dri/renderD* >/dev/null 2>&1 || set -- --disable-gpu "$@"
+grep -qs lang=en "$HOME/.config/krox/look" || export LANGUAGE=tr
 exec brave-browser "$@"

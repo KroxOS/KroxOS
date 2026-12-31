@@ -158,7 +158,7 @@ static void out(Tcb *t) {
 void tcp_kick(Sock *q) { Tcb *t = q->net; if (!t) return; if (!q->peer && t->st == SYN_SENT) { tcp_end(t, 0); return; } if (!q->peer && !t->end_at) t->end_at = now_ns() + 60 * SEC; out(t); flush(); }
 void tcp_room(Sock *q) { Tcb *t = q->net; if (!t || t->st != OPEN || t->fin_got) return; if (sd(t->rcv + room(t), t->adv) >= SOCKBUF / 4 || (t->adv - t->rcv < 2 * t->mss && room(t) >= 4 * t->mss)) { seg(t, t->nxt, ACK, 0, 0); flush(); } }
 i64 tcp_connect(Sock *s, u32 ip, u16 port) {
-    if (mem_free < 4096) return -ENOMEM; Tcb *t = kzalloc(sizeof *t); Sock *q = sk_new(1); q->fam = 2; q->taken = true; q->name = kzalloc(17); q->name[0] = 2; memcpy(q->name + 2, &port, 2); memcpy(q->name + 4, &ip, 4); q->namelen = 16;
+    if (mem_free < 4096 && !mem_want(4096)) return -ENOMEM; Tcb *t = kzalloc(sizeof *t); Sock *q = sk_new(1); q->fam = 2; q->taken = true; q->name = kzalloc(17); q->name[0] = 2; memcpy(q->name + 2, &port, 2); memcpy(q->name + 4, &ip, 4); q->namelen = 16;
     q->peer = s; s->peer = q; q->ref++; s->ref++; q->net = t; s->connecting = true; s->err = 0; t->q = q; t->st = SYN_SENT; t->rip = ip; t->rp = port; memcpy(&t->lp, s->name + 2, 2); t->una = (u32)rnd(); t->nxt = t->top = t->una + 1; t->mss = 536; t->cwnd = 14600; t->ssth = 1u << 30; t->rto = SEC; li(&t->ooo); laddt(&tcbs, &t->l);
     t->t_at = now_ns(); t->t_seq = t->nxt; t->rto_at = t->t_at + t->rto; seg(t, t->una, SYN, 0, 0); flush(); return 0;
 }
