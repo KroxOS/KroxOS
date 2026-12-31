@@ -9,7 +9,7 @@ share=/usr/share/krox; [ -f "$share/update.pub" ] || share=$(dirname "$(readlink
 disk=${KROX_DISK:-/run/krox/disk}; U=$disk/updates; note=/tmp/krox-update.$(id -u)
 have() { cat $share/version 2>/dev/null || echo 0.4; }
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
-get() { curl -fsSL --proto '=https${KROX_UPDATE_URL:+,http,tftp}' --connect-timeout 10 --max-time "${3:-600}" --max-filesize 100000000 -o "$2" "$url/$1"; }
+get() { curl -fsSL --proto "=https${KROX_UPDATE_URL:+,http,tftp,file}" --connect-timeout 10 --max-time "${3:-600}" --max-filesize 100000000 -o "$2" "$url/$1"; }
 val() { sed -n "s/^$1=//p" "$T/index" | head -1; }
 look() { # fetches the signed list; sets V
     get index "$T/index" 30 && get index.sig "$T/index.sig" 30 || return 1
@@ -26,7 +26,7 @@ check)
 install)
     [ "$(id -u)" = 0 ] || exec sudo -n KROX_UPDATE_URL="$url" "$(readlink -f "$0")" install
     exec 9>/run/krox/update.lock; flock -n 9 || { echo "E busy"; exit 1; }
-    place && look || { echo "E signature"; exit 1; }
+    place || exit 1; look; case $? in 0) ;; 2) echo "E signature"; exit 1 ;; *) echo "E offline"; exit 1 ;; esac
     newer "$V" "$(have)" || { echo "S done"; exit 0; }
     [ "$(val base)" = "$(cat $disk/krox/installed)" ] || { echo "E base"; exit 1; }
     [ $(( $(df -B1 --output=avail $disk | tail -1) )) -gt $(( $(val size) * 8 + 50000000 )) ] || { echo "E room"; exit 1; }
@@ -46,7 +46,7 @@ install)
     echo "P 100"; echo "S done" ;;
 back) # to the version before, at the next start
     [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" back
-    [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; rm -f $U/trial; touch $U/clean; sync ;;
+    [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; sync ;;
 started) # the desktop stands: this version is good
     [ -f $U/trial ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
     rm -f $U/trial; sync ;;

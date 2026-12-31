@@ -26,7 +26,7 @@ krox_disk() { # the virtual disk KroxOS was installed on: only one with this ser
 krox_update() { # a small update lies over the system; one that did not reach the desktop twice is left out again
 	U=/run/krox/disk/updates; [ -f $U/current ] || return 0
 	if [ -f $U/trial ]; then
-		n=$(cat $U/trial); if [ "${n:-0}" -ge 2 ]; then cat $U/current > $U/bad; cp $U/previous $U/current; rm -f $U/trial; touch $U/clean; else echo $((n + 1)) > $U/trial; fi
+		n=$(cat $U/trial); if [ "${n:-0}" -ge 2 ]; then cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; else echo $((n + 1)) > $U/trial; fi
 	fi
 	if [ -f $U/clean ]; then rm -f /run/krox/disk/data/up/usr/bin/krox-* /run/krox/disk/data/up/usr/sbin/krox-*; rm -f $U/clean; fi
 	sync; cur=$(cat $U/current); [ -n "$cur" ] && [ -d "$U/$cur/root/usr" ] && low="$U/$cur/root:$low"
