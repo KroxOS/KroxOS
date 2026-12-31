@@ -43,7 +43,7 @@ def lib(s):
     print('missing library', s)
 if not os.environ.get('KR_LIB'):
     for l in ('bin', 'sbin', 'lib', 'lib64'): link(l, 'usr/' + l)
-    for l in open(os.path.join(here, 'kernel-root.list')):
+    for l in [x for f in ('kernel-root.list', 'kernel-brave.list') if os.path.exists(os.path.join(here, f)) for x in open(os.path.join(here, f))]:
         l = l.split('#')[0].strip()
         if not l: continue
         m = [p[len(b):] for b in (R, X) for p in glob.glob(b + '/' + l)]

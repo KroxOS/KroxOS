@@ -1,2 +1,7 @@
 #!/bin/sh
-exit 1
+# Settings asks this for the network. On the Krox kernel there is one card, set up by the kernel itself.
+case " $* " in
+    *wifi*) exit 0 ;;
+    *TYPE,STATE,CONNECTION*) if [ "$(cat /sys/class/net/eth0/operstate 2>/dev/null)" = up ]; then echo "ethernet:connected:Cable"; else echo "ethernet:disconnected:"; fi ;;
+    *) exit 1 ;;
+esac

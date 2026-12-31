@@ -1,3 +1,4 @@
+# the browser
 opt/brave.com/brave/brave
 opt/brave.com/brave/brave_resources.pak
 opt/brave.com/brave/brave_100_percent.pak
@@ -7,9 +8,6 @@ opt/brave.com/brave/chrome_100_percent.pak
 opt/brave.com/brave/chrome_200_percent.pak
 opt/brave.com/brave/icudtl.dat
 opt/brave.com/brave/v8_context_snapshot.bin
-opt/brave.com/brave/snapshot_blob.bin
-opt/brave.com/brave/libEGL.so
-opt/brave.com/brave/libGLESv2.so
 opt/brave.com/brave/libvk_swiftshader.so
 opt/brave.com/brave/vk_swiftshader_icd.json
 opt/brave.com/brave/locales/en-US.pak
