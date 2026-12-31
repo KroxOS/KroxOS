@@ -80,7 +80,8 @@ static void pci_scan(u32 bus, int depth) {
     }
 }
 static u8 *slot(void) { u8 *b = tx_slot(); if (b) return b; tx_tell(); u64 e = rdtsc() + tsc_khz * 2; while (!(b = tx_slot()) && rdtsc() < e) __asm__ volatile("pause"); return b; }
-static void sent(u32 n) { txb += n; txp++; tx_go(n); }
+static u32 drop;      /* netdrop=N at the start: loses one packet in N, to test */
+static void sent(u32 n) { if (drop && rnd() % drop == 0) return; txb += n; txp++; tx_go(n); }
 static void flush(void) { if (dirty) { dirty = false; tx_tell(); } }
 
 /* ================= ARP and IP ================= */
@@ -226,7 +227,7 @@ static void dhcp_tick(u64 now) { if (now < dnext) return; if (dst_ == 3) { dhcp_
 
 /* ================= in and out ================= */
 static void eth_in(u8 *f, u32 n) {
-    rxb += n; rxp++; if (n < 34) { return; } if (f[12] == 8 && f[13] == 6) { arp_in(f, n); return; } if (f[12] != 8 || f[13]) return; if (memcmp(f, mac, 6) && !(f[0] & 1)) return;
+    if (drop && rnd() % drop == 0) return; rxb += n; rxp++; if (n < 34) return; if (f[12] == 8 && f[13] == 6) { arp_in(f, n); return; } if (f[12] != 8 || f[13]) return; if (memcmp(f, mac, 6) && !(f[0] & 1)) return;
     u8 *p = f + 14; n -= 14; u32 hl = (p[0] & 15) * 4, len = (u32)p[2] << 8 | p[3]; if (p[0] >> 4 != 4 || hl < 20 || len < hl || len > n || sum(p, hl, 0) != 0xffff || (p[6] & 0x3f) | p[7]) return; u32 src, dst; memcpy(&src, p + 12, 4); memcpy(&dst, p + 16, 4);
     u8 *d = p + hl; n = len - hl; if (p[9] == 17) { udp_in(src, dst, d, n); return; } if (!net_ip || dst != net_ip) return; if (p[9] == 6) tcp_in(src, dst, d, n);
     else if (p[9] == 1 && n >= 8) {
@@ -251,7 +252,7 @@ static i64 g_route(Node *n, char *b, size_t m) { (void)n; int k = snprintf(b, m,
 static i64 g_tcp(Node *n, char *b, size_t m) { (void)n; int k = snprintf(b, m, "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"), i = 0; EACH(x, &tcbs) { Tcb *t = OF(x, Tcb, l); if ((size_t)k + 200 > m) break; k += snprintf(b + k, m - (size_t)k, "%4d: %08X:%04X %08X:%04X %02X %08X:%08X 00:00000000 %08X     0        0 0 1\n", i++, net_ip, SW16(t->lp), t->rip, SW16(t->rp), t->st == SYN_SENT ? 2 : t->st == OPEN ? 1 : 6, t->q->qlen, t->q->peer ? t->q->peer->qlen : 0, t->tries); } return k; }
 static i64 g_oper(Node *n, char *b, size_t m) { (void)n; return snprintf(b, m, "%s\n", net_ip ? "up" : "down"); }
 void net_init(void) {
-    li(&tcbs); extern void pic_open(int); rxbuf = P2V(pcontig(NBUF * BUF / PG)); txbuf = P2V(pcontig(NBUF * BUF / PG)); xid = (u32)rnd(); pci_scan(0, 0); mkgen("/proc/net/dev", g_dev); mkgen("/proc/net/route", g_route); mkgen("/proc/net/tcp", g_tcp); mktext("/proc/net/if_inet6", ""); mktext("/proc/net/udp", ""); mktext("/proc/net/tcp6", ""); mktext("/proc/net/udp6", "");
+    li(&tcbs); extern void pic_open(int); { char *o = cmdline; while (*o && strncmp(o, "netdrop=", 8)) o++; if (*o) for (o += 8; *o >= '0' && *o <= '9'; o++) drop = drop * 10 + (u32)(*o - '0'); } rxbuf = P2V(pcontig(NBUF * BUF / PG)); txbuf = P2V(pcontig(NBUF * BUF / PG)); xid = (u32)rnd(); pci_scan(0, 0); mkgen("/proc/net/dev", g_dev); mkgen("/proc/net/route", g_route); mkgen("/proc/net/tcp", g_tcp); mktext("/proc/net/if_inet6", ""); mktext("/proc/net/udp", ""); mktext("/proc/net/tcp6", ""); mktext("/proc/net/udp6", "");
     if (!have) return; mkgen("/sys/class/net/eth0/operstate", g_oper); mkgen("/sys/class/net/eth0/carrier", g_oper); mktext("/sys/class/net/eth0/type", "1\n");
     Node *e; if (!walk(-100, "/etc", true, &e, NULL, NULL)) { Node *old = dir_find(e, "resolv.conf", 11); if (old) EACH(i, &e->kids) { Dent *x = OF(i, Dent, sib); if (!strcmp(x->name, "resolv.conf")) dir_del(x); } resolv = node_new(S_REG | 0644); dir_add(e, "resolv.conf", resolv); node_put(e); }
     if (irq > 0 && irq < 16) pic_open(irq); dnext = now_ns();
