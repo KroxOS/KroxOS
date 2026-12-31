@@ -11,7 +11,7 @@ make install DESTDIR="$W/p/root" >/dev/null; cp -a --no-preserve=ownership image
 mkdir -p "$W/i/scripts"; cp image/files/etc/initramfs-tools/scripts/krox "$W/i/scripts/krox"; (cd "$W/i"; find . | sort | cpio -o -H newc -R 0:0 --quiet) > "$W/p/initrd-krox.img"
 cp image/grub-disk.cfg "$W/p/grub.cfg"
 # our own kernel, and the desktop programs for it
-cp build/krox-kernel "$W/p/kernel"; mkdir -p "$W/x/usr/bin" "$W/x/usr/share/krox"; for b in bar box comp do snapcopy splash files power run settings shot tasks term wm; do install -m755 "build/krox-$b" "$W/x/usr/bin/"; done
+cp build/krox-kernel "$W/p/kernel"; mkdir -p "$W/x/usr/bin" "$W/x/usr/share/krox"; for b in bar box comp do snapcopy guard gate splash files power run settings shot tasks term wm; do install -m755 "build/krox-$b" "$W/x/usr/bin/"; done
 ln -sf krox-do "$W/x/usr/bin/krox-say"; cp -a --no-preserve=ownership image/kernel-files/. "$W/x/"; cp image/files/usr/bin/krox-update "$W/x/usr/bin/"; cp image/files/usr/share/krox/{version,update.pub} "$W/x/usr/share/krox/"
 # things the first Krox image does not have; ROOT is the package root the images are made of
 R=${ROOT:?ROOT: the package root}; L=usr/lib/x86_64-linux-gnu; mkdir -p "$W/x/$L"; cp -L "$R/usr/bin/nice" "$R/usr/bin/renice" "$W/x/usr/bin/"; cp -L "$R/$L/libxcb-present.so.0" "$W/x/$L/"

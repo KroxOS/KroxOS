@@ -1,0 +1,9 @@
+[Unit]
+Description=KroxOS holds its disk after going back
+DefaultDependencies=no
+ConditionPathExists=/run/krox/parts
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'while read -r at dev type opts; do mountpoint -q "$$at" || mount -t "$$type" -o "$$opts" "$$dev" "$$at"; done < /run/krox/parts'

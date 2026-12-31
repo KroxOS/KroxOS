@@ -1,0 +1,3 @@
+#!/bin/sh
+# From systemd, when a service of the system ends: tells the guard if that was no wish.
+[ "$SERVICE_RESULT" = success ] || echo "$1" >> /run/krox/fell

@@ -64,8 +64,8 @@ static gboolean refresh(gpointer u) {
     g_hash_table_destroy(tasks); return TRUE;
 }
 static gboolean chosen(char **name, char **pids, gboolean *sys) { GtkTreeIter it; GtkTreeModel *m; if (!gtk_tree_selection_get_selected(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)), &m, &it)) return FALSE; gtk_tree_model_get(m, &it, C_NAME, name, C_PIDS, pids, C_SYS, sys, -1); return TRUE; }
-static void send(const char *pids, int sig) { char **v = g_strsplit(pids, " ", -1); for (int i = 0; v[i]; i++) if (atoi(v[i]) > 1) kill(atoi(v[i]), sig); g_strfreev(v); }
-static gboolean force(gpointer p) { char *pids = p; char **v = g_strsplit(pids, " ", -1); for (int i = 0; v[i]; i++) { int pid = atoi(v[i]); if (pid > 1 && g_hash_table_contains(last, GINT_TO_POINTER(pid)) && !kill(pid, 0)) kill(pid, SIGKILL); } g_strfreev(v); g_free(pids); refresh(NULL); return FALSE; }
+static void sig_all(const char *pids, int sig) { char **v = g_strsplit(pids, " ", -1); for (int i = 0; v[i]; i++) if (atoi(v[i]) > 1) kill(atoi(v[i]), sig); g_strfreev(v); }
+static gboolean force(gpointer p) { char *pids = p, *c = g_strdup_printf("krox-box %s kill", pids); char **v = g_strsplit(pids, " ", -1); bool left = false; for (int i = 0; v[i]; i++) { int pid = atoi(v[i]); left |= pid > 1 && g_hash_table_contains(last, GINT_TO_POINTER(pid)) && !kill(pid, 0); } if (left) g_spawn_command_line_async(c, NULL); g_strfreev(v); g_free(c); g_free(pids); refresh(NULL); return FALSE; }
 /* Asks krox-box, and shows what it answers when the kernel says no. */
 static void box(const char *pids, const char *how) {
     char *c = g_strdup_printf("krox-box %s %s", pids, how), *e = NULL; int st = 0; GError *g = NULL; if (!g_spawn_command_line_sync(c, NULL, &e, &st, &g)) { krox_say(GTK_WINDOW(win), "That did not work", g->message, "OK", NULL); g_error_free(g); }
@@ -94,7 +94,7 @@ static void limit(void) {
 static void end(void) {
     char *n, *p; gboolean sys; if (!chosen(&n, &p, &sys)) return;
     if (sys) krox_say(GTK_WINDOW(win), "This one belongs to the system", "Ending it could stop the screen, the sound or the internet.", "OK", NULL);
-    else { char *h = g_strdup_printf(T("End %s?"), n); if (krox_say(GTK_WINDOW(win), h, "What is not saved in it is lost.", "End it", "Keep") == GTK_RESPONSE_OK) { if (info_of(p).frozen) box(p, "thaw"); send(p, SIGTERM); g_timeout_add(1500, force, g_strdup(p));  } g_free(h); }
+    else { char *h = g_strdup_printf(T("End %s?"), n); if (krox_say(GTK_WINDOW(win), h, "What is not saved in it is lost.", "End it", "Keep") == GTK_RESPONSE_OK) { if (info_of(p).frozen) box(p, "thaw"); sig_all(p, SIGTERM); g_timeout_add(1500, force, g_strdup(p));  } g_free(h); }
     g_free(n); g_free(p);
 }
 static gboolean show(GtkTreeModel *m, GtkTreeIter *it, gpointer u) { (void)u; gboolean s; gtk_tree_model_get(m, it, C_SYS, &s, -1); return all || !s; }

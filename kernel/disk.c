@@ -128,7 +128,7 @@ void disk_irq(int n) { if (n != irq) return; if (vb.io && go == vb_go) (void)inb
 static bool ask(u64 no, u64 lo, u64 hi) {
     int k = 0; while (k < nreq && rq[k].busy) k++; if (k == nreq) return false;
     u64 a = MAX(lo, DOWN(no, AHEAD)), e = MIN(hi, DOWN(no, AHEAD) + AHEAD), s = no, t = no + 1; while (s > a && !cache[s - 1]) s--; while (t < e && !cache[t]) t++;
-    Req *q = &rq[k]; q->busy = true; q->no = s; q->n = (u32)(t - s); q->lba = img_lba + (u32)(s * 2); for (u32 i = 0; i < q->n; i++) { q->pg[i] = palloc(); cache[s + i] = COMING; } go(k); return true;
+    Req *q = &rq[k]; q->busy = true; q->no = s; q->n = (u32)(t - s); q->lba = img_lba + (u32)(s * 2); if (cur && cur->p) cur->p->dbytes += q->n * PG; for (u32 i = 0; i < q->n; i++) { q->pg[i] = palloc(); cache[s + i] = COMING; } go(k); return true;
 }
 /* Brings a page in and lets others run meanwhile. The caller holds what it goes on with. */
 void img_fetch(u64 no, u64 lo, u64 hi) {

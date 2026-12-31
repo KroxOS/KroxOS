@@ -39,9 +39,14 @@ static void run(Done f, gpointer u, const char *const *argv) {
     if (!s) { if (f) f(FALSE, e->message, u); g_error_free(e); return; }
     Call *c = g_new(Call, 1); c->f = f; c->u = u; g_subprocess_communicate_utf8_async(s, NULL, NULL, ran, c);
 }
-static void own_app(gpointer u) { (void)u; box_new_app(); }
+/* The guard opens this folder again if we crash. */
+static gboolean line_look(gpointer u) { (void)u; if (!guard_lost()) return TRUE; guard_again(); return TRUE; }
+static gboolean line_in(GIOChannel *c, GIOCondition w, gpointer u);
+static void line_watch(void) { static gboolean once; if (gd_fd >= 0) { GIOChannel *c = g_io_channel_unix_new(gd_fd); g_io_add_watch(c, G_IO_IN | G_IO_HUP, line_in, NULL); g_io_channel_unref(c); } if (!once) { once = TRUE; g_timeout_add_seconds(30, line_look, NULL); } }
+static gboolean line_in(GIOChannel *c, GIOCondition w, gpointer u) { (void)c; (void)w; (void)u; guard_read(); if (gd_fd >= 0) return TRUE; g_usleep(300000); if (guard_join("krox-files")) line_watch(); return FALSE; }
+static void own_app(gpointer u) { box_new_app(u); }
 static void start(const char *const *argv) {
-    GError *e = NULL; if (!g_spawn_async(cwd, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, own_app, NULL, NULL, &e)) { say("That did not open", e->message); g_error_free(e); }
+    GError *e = NULL; char cmd[900]; snprintf(cmd, sizeof cmd, "%s '%s'", argv[0], argv[1] ? argv[1] : ""); if (!g_spawn_async(cwd, (char **)argv, NULL, G_SPAWN_SEARCH_PATH, own_app, cmd, NULL, &e)) { say("That did not open", e->message); g_error_free(e); }
 }
 
 /* ---- the list ---- */
@@ -85,6 +90,7 @@ static void go(const char *path, gboolean remember) {
     gtk_widget_set_sensitive(b_back, back.length > 0); gtk_widget_set_sensitive(b_fwd, fwd.length > 0); gtk_widget_set_sensitive(b_up, strcmp(cwd, "/") != 0);
     gtk_tree_selection_unselect_all(gtk_tree_view_get_selection(GTK_TREE_VIEW(tree)));
     if (mon) g_object_unref(mon);
+    char st[600]; snprintf(st, sizeof st, "krox-files %s", cwd); guard_state(st);
     GFile *f = g_file_new_for_path(cwd); mon = g_file_monitor_directory(f, G_FILE_MONITOR_NONE, NULL, NULL); g_object_unref(f);
     if (mon) g_signal_connect(mon, "changed", G_CALLBACK(changed), NULL);
     load();
@@ -343,5 +349,5 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 && !strcmp(argv[1], "--open")) argv[1] = argv[2];
     gtk_widget_show_all(win); go(hm, FALSE); if (argc > 1 && g_file_test(argv[1], G_FILE_TEST_IS_DIR)) go(argv[1], FALSE);
-    gtk_widget_grab_focus(tree); disks(NULL); watch_disks(); gtk_main(); return 0;
+    gtk_widget_grab_focus(tree); disks(NULL); watch_disks(); guard_join("krox-files"); line_watch(); gtk_main(); guard_bye(); return 0;
 }

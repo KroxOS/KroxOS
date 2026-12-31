@@ -11,6 +11,7 @@
 #include <sys/utsname.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include "guard.h"
 #define CG "/sys/fs/cgroup"
 static inline bool box_krox(void) { static int k = -1; if (k < 0) { struct utsname u; k = !uname(&u) && !strcmp(u.sysname, "Krox"); } return k; }
 static inline ssize_t box_get(const char *path, char *b, size_t n) { int f = open(path, O_RDONLY | O_CLOEXEC); if (f < 0) { *b = 0; return -1; } ssize_t k = read(f, b, n - 1); close(f); b[k > 0 ? k : 0] = 0; return k; }
@@ -32,12 +33,16 @@ static inline BoxInfo box_info(int pid) {
     snprintf(p, sizeof p, "%s/cgroup.freeze", d); i.frozen = box_get(p, b, sizeof b) > 0 && *b == '1'; snprintf(p, sizeof p, "%s/memory.max", d); if (box_get(p, b, sizeof b) > 0 && *b != 'm') i.mem = atoll(b) + base;
     long q, per; snprintf(p, sizeof p, "%s/cpu.max", d); if (box_get(p, b, sizeof b) > 0 && sscanf(b, "%ld %ld", &q, &per) == 2 && per) i.cpu = (int)((q * 100 / per + sysconf(_SC_NPROCESSORS_ONLN) / 2) / sysconf(_SC_NPROCESSORS_ONLN)); return i;
 }
+/* Small helpers of the desktop are no apps. */
+static inline bool box_helper(const char *n) { static const char *h[] = { "krox-box", "krox-snap", "krox-guard", "krox-do", "krox-say" }; for (int i = 0; i < 5; i++) if (!strcmp(n, h[i])) return true; return false; }
 /* Called in a new child, before exec: the app gets a cgroup of its own, so that all it ever uses is counted there. Our kernel
    does not need it, and where the session has none nothing happens. What starts inside a limited app stays in it. */
-static inline void box_new_app(void) {
-    if (box_krox()) return; char d[1100], p[1500], b[64]; if (!box_dir(getpid(), d, sizeof d)) return; char *l = strrchr(d, '/');
+static inline void box_group(void) {
+    char d[1100], p[1500], b[64]; if (!box_dir(getpid(), d, sizeof d)) return; char *l = strrchr(d, '/');
     if (box_is_app(d)) { static const char *lim[] = { "memory.max", "cpu.max" }; for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/%s", d, lim[i]); if (box_get(p, b, sizeof b) > 0 && strncmp(b, "max", 3)) return; } } else if (strcmp(l, "/main")) return;
     *l = 0; DIR *q = opendir(d); struct dirent *e; while (q && (e = readdir(q))) if (!strncmp(e->d_name, "app-", 4)) { snprintf(p, sizeof p, "%s/%s", d, e->d_name); rmdir(p); } if (q) closedir(q);      /* those that ended: rmdir refuses the others */
     snprintf(p, sizeof p, "%s/app-%d", d, (int)getpid()); if (mkdir(p, 0755)) return; strcat(p, "/cgroup.procs"); box_put(p, "0");
 }
+/* cmd: what will run. The guard learns its name and says what it may touch. */
+static inline void box_new_app(const char *cmd) { char n[40]; guard_name(cmd, n, sizeof n); if (box_helper(n)) return; if (!box_krox()) box_group(); guard_app(cmd, box_krox()); }
 #endif

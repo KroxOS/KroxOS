@@ -102,7 +102,7 @@ static void on_term(int s) { (void)s; quit = 1; }
 static void spawn(const char *cmd) {
     if (fork() == 0) {
         close(ConnectionNumber(d));
-        setsid(); box_new_app();
+        setsid(); box_new_app(cmd);
         signal(SIGCHLD, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
@@ -972,6 +972,7 @@ int main(void) {
     XInternAtoms(d, (char **)atom_names, NATOMS, False, A);
     XSelectInput(d, root, SubstructureRedirectMask | SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask);
     XSync(d, False);
+    for (int i = 0; i < 60 && other_wm; i++) { usleep(5000); other_wm = false; XSelectInput(d, root, SubstructureRedirectMask | SubstructureNotifyMask | StructureNotifyMask | PropertyChangeMask); XSync(d, False); }      /* the screen may still be cleaning up after one that crashed */
     if (other_wm) { fputs("krox-wm: another window manager is running\n", stderr); return 1; }
     int err; if (!XRRQueryExtension(d, &rr_base, &err)) rr_base = -1000; else XRRSelectInput(d, root, RRScreenChangeNotifyMask);
     XSetWindowAttributes a = { .override_redirect = True, .event_mask = 0 };
@@ -992,7 +993,7 @@ int main(void) {
     Window r, p, *kids = NULL; unsigned nk = 0;
     XGrabServer(d);
     if (XQueryTree(d, root, &r, &p, &kids, &nk)) { for (unsigned i = 0; i < nk; i++) if (kids[i] != check && kids[i] != osd && kids[i] != snap) manage(kids[i], true); if (kids) XFree(kids); }
-    XUngrabServer(d); XSync(d, False);
+    XUngrabServer(d); XSync(d, False); guard_join("krox-wm");
     while (!quit) {
         while (!quit && XPending(d)) { XEvent e; XNextEvent(d, &e); handle(&e); }
         int wait = -1;
@@ -1004,8 +1005,9 @@ int main(void) {
         if (drag.c && drag.want) { long long due = drag.t + (drag.mode == H_TITLE ? 8 : 16) - ms(); if (due <= 0) drag_now(); else if (wait < 0 || due < wait) wait = (int)due; }
         XFlush(d);
         if (XPending(d)) continue;
-        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; poll(&f, 1, wait);
+        struct pollfd f[2] = { { ConnectionNumber(d), POLLIN, 0 }, { gd_fd, POLLIN, 0 } }; if (guard_lost() && (wait < 0 || wait > 200)) wait = 200; poll(f, 2, wait); if (f[1].revents) guard_read(); guard_again();
     }
+    guard_bye();
     while (stack) unmanage(stack, false);
     XDeleteProperty(d, root, A[A_NET_SUPPORTING_WM_CHECK]);
     XSync(d, False); XCloseDisplay(d);

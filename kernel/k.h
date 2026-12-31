@@ -76,8 +76,8 @@ typedef struct { int ref; struct File **f; u8 *cloexec; int n, low; } Fdt;     /
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
-typedef struct Box { int id, n; bool frozen, net; struct Node *ghost; u32 pct; i64 tok; u64 tok_at, cpu, held, max, used, peak, kills, denied; Wq wq; } Box;      /* box.c; memory in frames, time in ns */
-typedef struct Proc { bool keep, caps; Box *box; u64 vt[2], viv[2];
+typedef struct Box { int id, n; bool frozen, net; struct Node *ghost; u32 pct; i64 tok; u64 tok_at, cpu, held, max, used, peak, kills, denied; Wq wq; char app[40], *rules; } Box;      /* box.c; memory in frames, time in ns */
+typedef struct Proc { bool keep, caps; Box *box; u64 nbytes, dbytes; /* over the network, from the disk */ u64 vt[2], viv[2];
     int pid, ppid, pgid, sid; struct Proc *parent; List kids, sib, all, threads; int nthreads; Mm *mm; Fdt *fd; Fs *fs; Sighand *sh; Pending pend;
     u32 uid, gid, euid, egid, suid, sgid; int code; bool zombie, stopped, stop_told, cont_told, dead_group, dumpable; struct Tty *tty; Wq wait; char comm[16]; char *exe; u64 ut, st, cut, cst, start; int exitsig; u64 rl[16][2]; List timers; u64 alarm, alarm_iv; int nice, oom; int refs; bool execed; int pdeath;
     struct Node *procdir;
@@ -95,7 +95,7 @@ void fpu_save(Thread *); void fpu_load(Thread *); extern u32 fpu_size;
 void proc_uname(char *six65);
 
 /* ---- limits ---- */
-void box_ran(Box *, u64 tsc); u64 box_due(Box *, u64 now); void box_gate(void); bool box_shut(Proc *); void box_enter(Proc *, Box *); void box_leave(Proc *); i64 box_text(Proc *, char *, size_t); i64 box_set(Proc *, char *); bool box_offline(void);
+void box_ran(Box *, u64 tsc); u64 box_due(Box *, u64 now); void box_gate(void); bool box_shut(Proc *); void box_enter(Proc *, Box *); void box_leave(Proc *); i64 box_text(Proc *, char *, size_t); i64 box_set(Proc *, char *); bool box_path(struct Node *n); extern const struct Ops radar_ops; bool box_offline(u32 ip, u16 port);
 void box_pay(u64 frames); u8 box_id(void); void box_free_frame(u8 id); bool box_room(u64 frames); bool box_room_file(void); int box_need(bool may_sleep); bool mm_owners(void); u64 mm_own(Mm *, u8 id); void mm_disown(u8 id); u64 owned(u64 frame);
 
 /* ---- signals ---- */

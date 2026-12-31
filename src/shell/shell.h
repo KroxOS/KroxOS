@@ -53,7 +53,7 @@ static Atom a_list, a_active, a_name, a_utf8, a_state, a_hidden, a_attn, a_skip,
 static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6; }
 static void spawn(const char *cmd) {
     if (fork() == 0) {
-        close(ConnectionNumber(d)); setsid(); box_new_app(); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
+        close(ConnectionNumber(d)); setsid(); box_new_app(cmd); signal(SIGCHLD, SIG_DFL); signal(SIGPIPE, SIG_DFL); setpriority(PRIO_PROCESS, 0, 0);
         const char *home = getenv("HOME"); if (home && chdir(home)) {}
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL); _exit(127);
     }

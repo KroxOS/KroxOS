@@ -85,7 +85,7 @@ char *node_path(Node *n, char *b, size_t max) {
     return e;
 }
 /* 4 read, 2 write, 1 run or go through */
-bool may(Node *n, int want) { if (!cur) return true; u32 u = cur->p->euid; if (PRIV(cur->p)) return !(want & 1) || (n->mode & S_FMT) == S_DIR || n->mode & 0111; u32 m = n->mode; m = n->uid == u ? m >> 6 : n->gid == cur->p->egid ? m >> 3 : m; return (m & (u32)want) == (u32)want; }
+bool may(Node *n, int want) { if (!cur) return true; u32 u = cur->p->euid; if (PRIV(cur->p)) return !(want & 1) || (n->mode & S_FMT) == S_DIR || n->mode & 0111; if (cur->p->box && want & ((n->mode & S_FMT) == S_DIR ? 4 : 6) && !box_path(n)) return false; u32 m = n->mode; m = n->uid == u ? m >> 6 : n->gid == cur->p->egid ? m >> 3 : m; return (m & (u32)want) == (u32)want; }
 /* Follows a path. dir/last: also where the last part lives, for making and removing. */
 i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dirp, char *last) {
     Node *at; char *buf = NULL; i64 e = 0; int links = 0; if (out) *out = NULL; if (dirp) *dirp = NULL;

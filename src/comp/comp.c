@@ -24,6 +24,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "../common/guard.h"
 #include "../common/theme_data.h"
 
 enum { R = 22, OFF = 8, RC = 12 };              /* shadow reach and drop; round corners */
@@ -338,6 +339,7 @@ int main(void) {
     a_type = XInternAtom(d, "_NET_WM_WINDOW_TYPE", False); a_desk = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DESKTOP", False); a_dock = XInternAtom(d, "_NET_WM_WINDOW_TYPE_DOCK", False);
     a_edge = XInternAtom(d, "_KROX_EDGE", False); a_slide = XInternAtom(d, "_KROX_SLIDE", False); a_hud = XInternAtom(d, "_KROX_HUD", False); a_stats = XInternAtom(d, "_KROX_STATS", False); a_boot = XInternAtom(d, "_KROX_BOOT", False);
     char nm[32]; snprintf(nm, sizeof nm, "_NET_WM_CM_S%d", scr); Atom cm = XInternAtom(d, nm, False);
+    for (int i = 0; i < 60 && XGetSelectionOwner(d, cm); i++) usleep(5000);      /* the screen may still be cleaning up after one that crashed */
     if (XGetSelectionOwner(d, cm)) { fputs("krox-comp: another one is running\n", stderr); return 1; }
     owner = XCreateSimpleWindow(d, root, -5, -5, 1, 1, 0, 0, 0); XSetSelectionOwner(d, cm, owner, CurrentTime);
     struct sigaction sa = { .sa_handler = term }; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
@@ -345,7 +347,7 @@ int main(void) {
     overlay = XCompositeGetOverlayWindow(d, root); XserverRegion none = XFixesCreateRegion(d, NULL, 0); XFixesSetWindowShapeRegion(d, overlay, ShapeInput, 0, 0, none); XFixesDestroyRegion(d, none);
     dirty = XFixesCreateRegion(d, NULL, 0); beat_init(); make_shadow(); make_corners(); make_back(); get_wall(); { long v[4]; if (!prop4(root, a_boot, v)) { v[0] = 1; XChangeProperty(d, root, a_boot, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)v, 1); if (animate) boot = -1; } if (prop4(root, a_hud, v) && v[0]) { st.on = true; st.since = now(); watch_input(true); } }
     Window q, p, *k = NULL; unsigned n = 0; if (XQueryTree(d, root, &q, &p, &k, &n)) { for (unsigned i = 0; i < n; i++) add_win(k[i], true); if (k) XFree(k); }
-    XUngrabServer(d); all(); double last = 0;
+    XUngrabServer(d); all(); double last = 0; bool said = false;
     while (!quit) {
         while (XPending(d)) { XEvent ev; XNextEvent(d, &ev); handle(&ev); }
         double t = now(); bool moving = false;
@@ -354,13 +356,14 @@ int main(void) {
         if (boot > 0) { if (t - boot > 720) boot = 0; all(); moving = true; }
         check_direct();
         double wait = -1; if (any && !direct) { if (beat_now(t, last, &wait)) {
-            paint(); last = t; wait = moving ? 1000 / 60. : -1;
+            paint(); last = t; wait = moving ? 1000 / 60. : -1; if (!said) { said = true; XSync(d, False); guard_join("krox-comp"); }
             if (st.on) { XSync(d, False); double e = now(), f = e - t; st.frames++; st.sum += f; if (f > st.max) st.max = f; if (st.input > 0) { double l = e - st.input; if (l >= 0 && l < 2000) { st.lat += l; st.inputs++; if (l > st.latmax) st.latmax = l; } st.input = 0; } } }
  } else if (direct) { any = false; XFixesSetRegion(d, dirty, NULL, 0); }
         if (st.input > 0 && !any && t - st.input > 40) st.input = 0;      /* that movement changed nothing on the screen */
         if (st.on) { publish(t); if (wait < 0) wait = 500; }
         XSync(d, False); if (XPending(d)) continue;
-        struct pollfd f = { ConnectionNumber(d), POLLIN, 0 }; struct timespec ts = { 0, (long)(fmin(fmax(wait, .05), 900) * 1e6) }; if (moving && wait < 0) ts.tv_nsec = 16000000; ppoll(&f, 1, wait >= 0 || moving ? &ts : NULL, NULL);
+        struct pollfd f[2] = { { ConnectionNumber(d), POLLIN, 0 }, { gd_fd, POLLIN, 0 } }; struct timespec ts = { 0, (long)(fmin(fmax(wait, .05), 900) * 1e6) }; if (moving && wait < 0) ts.tv_nsec = 16000000; if (wait < 0 && !moving && guard_lost()) { ts.tv_nsec = 200000000; wait = 200; } ppoll(f, 2, wait >= 0 || moving ? &ts : NULL, NULL); if (f[1].revents) guard_read(); guard_again();
     }
+    guard_bye();
     XCompositeUnredirectSubwindows(d, root, CompositeRedirectManual); XCompositeReleaseOverlayWindow(d, root); XSync(d, False); return 0;
 }

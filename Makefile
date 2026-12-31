@@ -5,19 +5,19 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate
 all: $(BINS)
 build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(C) -lxcb -ldl -lm
-build/krox-tasks: src/apps/tasks.c src/common/box.h src/apps/theme.h | build
+build/krox-tasks: src/apps/tasks.c src/common/box.h src/common/guard.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
-build/krox-wm: src/wm/wm.c src/common/box.h src/common/ui.h src/common/theme_data.h | build
+build/krox-wm: src/wm/wm.c src/common/box.h src/common/guard.h src/common/ui.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
-build/krox-bar: $(wildcard src/shell/*) src/common/box.h src/common/ui.h src/common/tr.h src/common/theme_data.h | build
+build/krox-bar: $(wildcard src/shell/*) src/common/box.h src/common/guard.h src/common/ui.h src/common/tr.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ src/shell/shell.c $(X) -lm -lpthread
 build/krox-run: src/run/run.c src/run/pe.c src/run/pe.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ src/run/run.c src/run/pe.c $(G) -lX11
-build/krox-files: src/apps/files.c src/common/box.h src/apps/theme.h | build
+build/krox-files: src/apps/files.c src/common/box.h src/common/guard.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
 build/krox-term: src/apps/term.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(V)
@@ -33,8 +33,12 @@ build/krox-snapcopy: src/tools/snapcopy.c | build
 	$(CC) $(CFLAGS) -o $@ $<
 build/krox-splash: src/tools/splash.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(shell pkg-config --cflags --libs cairo) -lm
-build/krox-box: src/box/box.c src/common/box.h src/common/tr.h | build
+build/krox-box: src/box/box.c src/common/box.h src/common/guard.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $< -ldl
+build/krox-guard: src/guard/guard.c src/common/guard.h src/common/box.h src/common/tr.h | build
+	$(CC) $(CFLAGS) -o $@ $<
+build/krox-gate: src/guard/gate.c src/common/guard.h src/common/box.h | build
+	$(CC) $(CFLAGS) -o $@ $<
 build/krox-power: src/power.c | build
 	$(CC) $(CFLAGS) -o $@ $<
 # our own kernel

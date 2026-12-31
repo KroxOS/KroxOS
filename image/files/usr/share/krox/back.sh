@@ -8,6 +8,8 @@ systemctl stop getty@tty1.service; loginctl terminate-user 1000 2>/dev/null
 for i in $(seq 40); do umount /home 2>/dev/null; mountpoint -q /home || break; sleep 0.1; done
 if ! mountpoint -q /home; then
     low=/run/krox/top:/run/krox/base; mkdir -p $N; sync
+    # systemd lets go of everything under /run on the way: krox-hold.service puts these three back
+    for m in disk base top; do echo "/run/krox/$m $(findmnt -no SOURCE,FSTYPE,OPTIONS "/run/krox/$m")"; done > /run/krox/parts
     krox_time && krox_update && krox_compose $N && [ -x $N/usr/lib/systemd/systemd ] && systemctl soft-reboot && exit 0
     umount -R $N 2>/dev/null
 fi

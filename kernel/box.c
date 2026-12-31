@@ -3,6 +3,8 @@
      frozen   none of its threads gets back to its own code (box_gate). SIGKILL still ends it.
      cpu      a bucket of processor time that fills with cpu_quota_percent of the clock; when it is empty the threads sleep.
      memory   each frame remembers the box that asked for it (mm.c); the box pays until the frame is free again.
+     paths    "rule 0 /home/me/" bars what starts so, "rule 1 /home/me/.config" lets it through; the longest that fits decides.
+              Looking for a name is free, opening, listing, changing and removing are not. What was barred is told to /dev/krox-radar.
      network  nothing leaves this machine or comes in from outside (ipc.c); what was open is cut.
    Seen and set through /proc/PID/krox. */
 #include "sock.h"
@@ -42,7 +44,7 @@ int box_need(bool may_sleep) {
 
 /* ---- in and out ---- */
 void box_enter(Proc *p, Box *b) { p->box = b; if (b) b->n++; }
-void box_leave(Proc *p) { Box *b = p->box; if (!b) return; p->box = NULL; if (--b->n) return; if (b->ghost) { Node *g = b->ghost; b->ghost = NULL; b->n++; ghost_free(g); b->n--; } mm_disown((u8)b->id); b->used = 0; b->id = -b->id; box[-b->id] = NULL; li(&b->wq.l); kfree(b); nbox--; }
+void box_leave(Proc *p) { Box *b = p->box; if (!b) return; p->box = NULL; if (--b->n) return; if (b->ghost) { Node *g = b->ghost; b->ghost = NULL; b->n++; ghost_free(g); b->n--; } mm_disown((u8)b->id); b->used = 0; b->id = -b->id; box[-b->id] = NULL; li(&b->wq.l); if (b->rules) kfree(b->rules); kfree(b); nbox--; }
 static Box *make(void) { if (!mm_owners()) return NULL; for (int i = 1; i < 256; i++) if (!box[i]) { Box *b = kzalloc(sizeof *b); b->id = i; b->net = true; b->tok_at = now_ns(); wq_init(&b->wq); nbox++; return box[i] = b; } return NULL; }
 /* Threads that sleep at the gate of the old box have to look at the new one: the old one stays until they are off its list. */
 static void move(Proc *p, Box *b) {
@@ -52,13 +54,33 @@ static void move(Proc *p, Box *b) {
 static void cut_net(Box *b) {
     EACH(i, &procs) { Proc *p = OF(i, Proc, all); if (p->box != b || !p->fd) continue; for (int k = 0; k < p->fd->n; k++) if (p->fd->f[k]) { Sock *s = sock_of(p->fd->f[k]); if (s && s->fam == 2 && s->peer && s->peer->net) { net_cut(s->peer); b->denied++; } } }
 }
-bool box_offline(void) { Box *b = cur->p->box; if (!b || b->net) return false; b->denied++; return true; }
+/* ---- the radar: what a boxed program was refused, and where it called for the first time ---- */
+enum { NEWS = 64 }; static struct { u64 at; char t[232]; } news[NEWS]; static u64 told; static Wq radar_wq;
+static void tell(const char *kind, const char *what) {
+    char l[232]; snprintf(l, sizeof l, "%d\t%s\t%s\t%s\n", cur->p->pid, *cur->p->box->app ? cur->p->box->app : cur->p->comm, kind, what); size_t n = strlen(l); if (l[n - 1] != '\n') l[n - 1] = '\n';
+    u64 now = now_ns(); for (u64 i = told > NEWS ? told - NEWS : 0; i < told; i++) if (now - news[i % NEWS].at < SEC && !strcmp(news[i % NEWS].t, l)) return;
+    if (!radar_wq.l.n) wq_init(&radar_wq); news[told % NEWS].at = now; memcpy(news[told++ % NEWS].t, l, sizeof l); wq_wake(&radar_wq);
+}
+static i64 radar_open(File *f) { if (cur->p->box) return -EPERM; f->pos = told; return 0; }
+static i64 radar_read(File *f, void *u, size_t n, u64 *pos) {
+    (void)pos; if (!radar_wq.l.n) wq_init(&radar_wq); while (f->pos == told) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&radar_wq, 0, true) == -EINTR) return -ERESTART; } if (told - f->pos > NEWS) f->pos = told - NEWS;
+    size_t d = 0; while (f->pos < told) { const char *t = news[f->pos % NEWS].t; size_t k = strlen(t); if (d + k > n) break; if (copy_out((u8 *)u + d, t, k)) return -EFAULT; d += k; f->pos++; } return d ? (i64)d : -EINVAL;
+}
+static int radar_poll(File *f, PollCtx *c) { if (!radar_wq.l.n) wq_init(&radar_wq); poll_on(c, &radar_wq); return f->pos != told ? 1 : 0; }
+const Ops radar_ops = { .open = radar_open, .read = radar_read, .poll = radar_poll };
+/* May the program that runs now touch this? */
+bool box_path(Node *n) {
+    Box *b = cur ? cur->p->box : NULL; if (!b || !b->rules || !n) return true; char *pb = kmalloc(4096), *w = node_path(n, pb, 4096); bool ok = true;
+    if (w) { size_t best = 0; for (char *r = b->rules; *r; r += strlen(r) + 1) { size_t l = strlen(r + 1); if (l >= best && !strncmp(w, r + 1, l)) { best = l; ok = *r == '1'; } } if (!ok) { b->denied++; tell("files", w); } }
+    kfree(pb); return ok;
+}
+bool box_offline(u32 ip, u16 port) { Box *b = cur->p->box; if (!b) return false; if (!b->net) b->denied++; char w[40]; const u8 *a = (const u8 *)&ip; snprintf(w, sizeof w, "%d.%d.%d.%d:%d", a[0], a[1], a[2], a[3], (u16)(port << 8 | port >> 8)); if (!b->net || *b->app) tell(b->net ? "call" : "net", w); return !b->net; }
 
 /* ---- /proc/PID/krox ---- */
 i64 box_text(Proc *p, char *o, size_t m) {
     Box *b = p->box; int on = 0; u64 cpu = 0; if (b) { cpu = b->cpu; EACH(i, &procs) { Proc *q = OF(i, Proc, all); if (q->box == b) EACH(k, &q->threads) on += OF(k, Thread, inproc)->state == T_RUN; } }
-    return snprintf(o, m, "box %d\nprocesses %d\nfrozen %d\nthreads_ready %d\nmax_memory_bytes %lu\nmemory_bytes %lu\nmemory_peak_bytes %lu\nmemory_kills %lu\ncpu_quota_percent %u\ncpu_ms %lu\ncpu_waits %lu\nnetwork_allowed %d\nnetwork_denied %lu\nghost %d\n",
-        b ? b->id : 0, b ? b->n : 0, b ? b->frozen : 0, on, b ? b->max * PG : 0, b ? b->used * PG : 0, b ? b->peak * PG : 0, b ? b->kills : 0, b ? b->pct : 0, cpu / 1000000, b ? b->held : 0, b ? b->net : 1, b ? b->denied : 0, b && b->ghost);
+    return snprintf(o, m, "box %d\nprocesses %d\nfrozen %d\nthreads_ready %d\nmax_memory_bytes %lu\nmemory_bytes %lu\nmemory_peak_bytes %lu\nmemory_kills %lu\ncpu_quota_percent %u\ncpu_ms %lu\ncpu_waits %lu\nnetwork_allowed %d\nnetwork_denied %lu\nghost %d\nnetwork_bytes %lu\napp %s\n",
+        b ? b->id : 0, b ? b->n : 0, b ? b->frozen : 0, on, b ? b->max * PG : 0, b ? b->used * PG : 0, b ? b->peak * PG : 0, b ? b->kills : 0, b ? b->pct : 0, cpu / 1000000, b ? b->held : 0, b ? b->net : 1, b ? b->denied : 0, b && b->ghost, p->nbytes, b ? b->app : "");
 }
 static bool number(const char *s, u64 *v) { if (*s < '0' || *s > '9') return false; *v = 0; for (; *s >= '0' && *s <= '9'; s++) { if (*v > ~0ul / 10 - 9) return false; *v = *v * 10 + (u64)(*s - '0'); } return !*s; }
 static bool allowed(Proc *p) { return PRIV(cur->p) || (cur->p->euid == p->euid && cur->p->uid == p->uid && !cur->p->box); }      /* who sits in a box does not move its walls, nor those of others */
@@ -68,7 +90,15 @@ i64 box_set(Proc *p, char *s) {
     while (*s) {
         char *e = strchr(s, '\n'), *next = e ? e + 1 : s + strlen(s); if (e) *e = 0; char *v = strchr(s, ' '); u64 x = 0;
         if (*s) {
-            if (!v) return -EINVAL; *v++ = 0; if (!number(v, &x)) return -EINVAL;
+            if (!v) return -EINVAL; *v++ = 0;
+            if (!strcmp(s, "app") || !strcmp(s, "rule") || !strcmp(s, "rules")) {      /* its name, and its paths; "rules 0" forgets them all */
+                bool nm = !strcmp(s, "app"), all = !strcmp(s, "rules"); if (!*v || (nm ? strlen(v) > 39 : all ? strcmp(v, "0") : ((*v != '0' && *v != '1') || v[1] != ' ' || v[2] != '/'))) return -EINVAL;
+                if (!p->box) { Box *b = make(); if (!b) return -ENOMEM; move(p, b); } Box *b = p->box;
+                if (nm) memcpy(b->app, v, strlen(v) + 1); else if (all) { if (b->rules) kfree(b->rules); b->rules = NULL; }
+                else { size_t o = 0, l = strlen(v + 2); if (b->rules) while (b->rules[o]) o += strlen(b->rules + o) + 1; if (o + l + 3 > 4096) return -ENOSPC; char *r = kzalloc(o + l + 3); if (o) memcpy(r, b->rules, o); r[o] = *v; memcpy(r + o + 1, v + 2, l); if (b->rules) kfree(b->rules); b->rules = r; }
+                goto ok;
+            }
+            if (!number(v, &x)) return -EINVAL;
             if (!strcmp(s, "join")) { Proc *q = proc_find((int)MIN(x, 0x7ffffffful)); if (!q || !q->box) return -ESRCH; if (!allowed(q)) return -EPERM; if (p->box == q->box) goto ok; move(p, q->box); goto ok; }
             enum { FROZEN, CPU, MEM, NET, GHOST, NKEY }; static const char *key[NKEY] = { "frozen", "cpu_quota_percent", "max_memory_bytes", "network_allowed", "ghost" }; int k = 0; while (k < NKEY && strcmp(s, key[k])) k++;
             u64 pages = x / PG; if (k == NKEY || (k == CPU ? x > 100 : k == MEM ? x && x < 1048576 : x > 1)) return -EINVAL;

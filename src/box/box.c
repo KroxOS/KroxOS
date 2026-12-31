@@ -31,7 +31,7 @@ static int pids[N], np; static bool quiet_;
 typedef struct { int frozen, cpu, net; long long mem; } Want;      /* -1: leave it; mem and cpu 0: no limit */
 static const char *err_ = "";
 static int fail(const char *w) { if (!*err_) err_ = w; return 1; }
-static const char *vital[] = { "Xorg", "krox-wm", "krox-bar", "krox-comp", "krox-session", "krox-desk", "krox-x", "xinit", "startx", "init", "systemd" };
+static const char *vital[] = { "Xorg", "krox-wm", "krox-bar", "krox-comp", "krox-guard", "krox-gate", "krox-session", "krox-desk", "krox-x", "xinit", "startx", "init", "systemd" };
 static bool stat_of(int pid, char *comm, int *ppid) { char p[64], b[512]; snprintf(p, sizeof p, "/proc/%d/stat", pid); if (box_get(p, b, sizeof b) <= 0) return false; char *o = strchr(b, '('), *c = strrchr(b, ')'); if (!o || !c) return false; *c = 0; if (comm) snprintf(comm, 32, "%s", o + 1); if (ppid) sscanf(c + 2, "%*c %d", ppid); return true; }
 static bool is_vital(int pid) { char c[32]; if (pid <= 1 || !stat_of(pid, c, NULL)) return pid <= 1; for (size_t i = 0; i < sizeof vital / sizeof *vital; i++) if (!strncmp(c, vital[i], 15)) return true; return false; }
 static bool in(int pid) { for (int i = 0; i < np; i++) if (pids[i] == pid) return true; return false; }
@@ -49,6 +49,14 @@ static void tell(void) {
     void *(*od)(const char *) = (void *(*)(const char *))dlsym(h, "XOpenDisplay"); unsigned long (*rw)(void *) = (unsigned long (*)(void *))dlsym(h, "XDefaultRootWindow"), (*ia)(void *, const char *, int) = (unsigned long (*)(void *, const char *, int))dlsym(h, "XInternAtom");
     int (*cp)(void *, unsigned long, unsigned long, unsigned long, int, int, const unsigned char *, int) = (int (*)(void *, unsigned long, unsigned long, unsigned long, int, int, const unsigned char *, int))dlsym(h, "XChangeProperty"), (*cl)(void *) = (int (*)(void *))dlsym(h, "XCloseDisplay");
     if (!od || !rw || !ia || !cp || !cl) return; void *d = od(NULL); if (!d) return; long v = (long)getpid(); cp(d, rw(d), ia(d, "_KROX_BOX", 0), 6 /* CARDINAL */, 32, 0, (unsigned char *)&v, 1); cl(d);
+}
+
+/* Ends all of it at once, frozen or not, also what it starts meanwhile. The guard is told first, so that nothing is brought back. */
+static int end_all(void) {
+    int f = guard_dial(); for (int i = 0; i < np && f >= 0; i++) { char m[40]; snprintf(m, sizeof m, "reap %d\n", pids[i]); if (send(f, m, strlen(m), MSG_NOSIGNAL) < 0) break; } if (f >= 0) { char z[8]; struct pollfd q = { f, POLLIN, 0 }; if (send(f, "heard?\n", 7, MSG_NOSIGNAL) == 7 && poll(&q, 1, 200) > 0 && recv(f, z, sizeof z, 0) < 0) {} close(f); } double t = now();
+    if (!box_krox()) { char d[1100], p[1200], b[65536]; if (box_dir(pids[0], d, sizeof d) && box_is_app(d)) { snprintf(p, sizeof p, "%s/cgroup.procs", d); bool alone = true; box_get(p, b, sizeof b); for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) alone &= in(atoi(l)); snprintf(p, sizeof p, "%s/cgroup.kill", d); if (alone) box_put(p, "1"); } }
+    for (int round = 0; round < 60; round++) { int left = 0; for (int i = 0; i < np; i++) { char st[600], q[64]; snprintf(q, sizeof q, "/proc/%d/stat", pids[i]); if (!kill(pids[i], SIGKILL) && box_get(q, st, sizeof st) > 0 && !strstr(st, ") Z")) left++; } if (!left) { printf(T("ended %d processes in %.0f ms\n"), np, (now() - t) * 1000); tell(); return 0; } ms(5); grow(); }
+    fprintf(stderr, "krox-box: %s\n", T("the kernel did not end all of it")); return 1;
 }
 
 /* ================= our kernel ================= */
@@ -142,14 +150,14 @@ static void ghost_locks(void) { const char *h = getenv("HOME"); static const cha
 static int ghost(char **cmd) {
     char cwd[1000]; if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "/"); ghost_env();
     if (box_krox()) { int p[2]; if (pipe(p)) return 1; pid_t c = fork(); if (!c) { char z; close(p[1]); if (read(p[0], &z, 1) != 1) _exit(1); close(p[0]); ghost_locks(); execvp(cmd[0], cmd); perror(cmd[0]); _exit(127); } close(p[0]); char f[64]; snprintf(f, sizeof f, "/proc/%d/krox", (int)c); if (box_put(f, "ghost 1\n")) { perror("krox-box: ghost"); close(p[1]); waitpid(c, NULL, 0); return 1; } if (write(p[1], "x", 1) != 1) return 1; close(p[1]); signal(SIGINT, SIG_IGN); int st; while (waitpid(c, &st, 0) < 0 && errno == EINTR) {} return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); }
-    box_new_app(); char d[1100]; if (box_dir(getpid(), d, sizeof d) && box_is_app(d)) setxattr(d, "user.krox.ghost", "1", 1, 0); char me[512], u[20], *a[300]; ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1); me[n > 0 ? n : 0] = 0; snprintf(u, sizeof u, "%d", (int)getuid()); int k = 0; a[k++] = "sudo"; a[k++] = "-n"; a[k++] = "-E"; a[k++] = me; a[k++] = "ghost-root"; a[k++] = u; a[k++] = cwd; for (int i = 0; cmd[i] && k < 299; i++) a[k++] = cmd[i]; a[k] = NULL; execvp("sudo", a); perror("krox-box: sudo"); return 1;
+    box_new_app(cmd[0]); char d[1100]; if (box_dir(getpid(), d, sizeof d) && box_is_app(d)) setxattr(d, "user.krox.ghost", "1", 1, 0); char me[512], u[20], *a[300]; ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1); me[n > 0 ? n : 0] = 0; snprintf(u, sizeof u, "%d", (int)getuid()); int k = 0; a[k++] = "sudo"; a[k++] = "-n"; a[k++] = "-E"; a[k++] = me; a[k++] = "ghost-root"; a[k++] = u; a[k++] = cwd; for (int i = 0; cmd[i] && k < 299; i++) a[k++] = cmd[i]; a[k] = NULL; execvp("sudo", a); perror("krox-box: sudo"); return 1;
 }
 
 /* ================= does it hold? ================= */
 static int bad; static void line(bool ok, const char *w, const char *f, ...) __attribute__((format(printf, 3, 4)));
 static void line(bool ok, const char *w, const char *f, ...) { char t[256]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); const char *x = T(w); int n = 0; for (const char *c = x; *c; c++) n += (*c & 0xc0) != 0x80; printf("  %s  %s%*s %s\n", ok ? "\033[1;32mOK\033[0m" : "\033[1;31mNO\033[0m", x, n < 30 ? 30 - n : 0, "", t); fflush(stdout); bad += !ok; }
 static double cpu_of(int pid) { char p[64], b[512]; snprintf(p, sizeof p, "/proc/%d/stat", pid); if (box_get(p, b, sizeof b) <= 0) return 0; char *c = strrchr(b, ')'); unsigned long u = 0, s = 0; if (c) sscanf(c + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &u, &s); return (double)(u + s) / (double)sysconf(_SC_CLK_TCK); }
-static pid_t child(void (*f)(volatile long *), volatile long *m) { pid_t p = fork(); if (!p) { box_new_app(); f(m); _exit(0); } ms(200); return p; }
+static pid_t child(void (*f)(volatile long *), volatile long *m) { pid_t p = fork(); if (!p) { if (!box_krox()) { box_group(); guard_app("krox-term", false); } f(m); _exit(0); } ms(200); return p; }
 static void spin(volatile long *m) { for (;;) ++*m; }
 static void spin2(volatile long *m) { if (!fork()) for (;;) ++m[1]; for (;;) ++*m; }
 static void eat(volatile long *m) { while (!m[1]) ms(20); for (;;) { char *b = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); if (b == MAP_FAILED) { m[2] = errno; for (;;) pause(); } memset(b, 1, 1 << 20); ++*m; if (*m > 300) for (;;) pause(); } }
@@ -193,11 +201,11 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "run")) {
         int i = 2; while (i < argc && word(argv[i], &w)) i++; if (i >= argc || w.frozen >= 0) return usage();
         /* the parent sets the limits of the child, because nobody in a box may touch them; the child waits for it */
-        int p[2]; if (pipe(p)) return 1; pid_t c = fork(); if (!c) { char z; close(p[1]); box_new_app(); if (read(p[0], &z, 1) != 1) _exit(1); close(p[0]); execvp(argv[i], argv + i); perror(argv[i]); _exit(127); } close(p[0]); if (!box_krox()) ms(30);
+        int p[2]; if (pipe(p)) return 1; pid_t c = fork(); if (!c) { char z; close(p[1]); box_new_app(argv[i]); if (read(p[0], &z, 1) != 1) _exit(1); close(p[0]); execvp(argv[i], argv + i); perror(argv[i]); _exit(127); } close(p[0]); if (!box_krox()) ms(30);
         if (apply1(c, w)) { close(p[1]); waitpid(c, NULL, 0); return 1; } if (write(p[1], "x", 1) != 1) return 1; close(p[1]); signal(SIGINT, SIG_IGN); int st; while (waitpid(c, &st, 0) < 0 && errno == EINTR) {} return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     }
-    for (int i = 1; i < argc; i++) { char *e; long v = strtol(argv[i], &e, 10); if (!*e && *argv[i]) { if (v <= 1 || kill((pid_t)v, 0)) { if (errno == ESRCH) continue; fprintf(stderr, "krox-box: %ld: %s\n", v, strerror(errno)); return 1; } if (is_vital((int)v)) { fprintf(stderr, "krox-box: %s\n", T("this belongs to the screen; without it nothing could be clicked")); return 1; } if (np < N) pids[np++] = (int)v; } else if (!word(argv[i], &w)) return usage(); }
-    if (!np) { fprintf(stderr, "krox-box: %s\n", T("that process is gone")); return 1; } if (w.frozen < 0 && w.cpu < 0 && w.net < 0 && w.mem < 0) return usage(); grow();
+    bool end = false; for (int i = 1; i < argc; i++) { char *e; long v = strtol(argv[i], &e, 10); if (!strcmp(argv[i], "kill")) { end = true; continue; } if (!*e && *argv[i]) { if (v <= 1 || kill((pid_t)v, 0)) { if (errno == ESRCH) continue; fprintf(stderr, "krox-box: %ld: %s\n", v, strerror(errno)); return 1; } if (is_vital((int)v)) { fprintf(stderr, "krox-box: %s\n", T("this belongs to the screen; without it nothing could be clicked")); return 1; } if (np < N) pids[np++] = (int)v; } else if (!word(argv[i], &w)) return usage(); }
+    if (!np) { fprintf(stderr, "krox-box: %s\n", T("that process is gone")); return 1; } if (end) { for (int i = 0; i < np; i++) if (pids[i] == getppid()) return 1; grow(); return end_all(); } if (w.frozen < 0 && w.cpu < 0 && w.net < 0 && w.mem < 0) return usage(); grow();
     if (w.frozen == 1) for (int i = 0; i < np; i++) if (pids[i] == getppid()) { fprintf(stderr, "krox-box: %s\n", T("it cannot freeze itself")); return 1; }
     return apply(&w);
 }

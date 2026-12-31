@@ -57,7 +57,7 @@ int main(void) {
     XShapeCombineRectangles(d, hud.w, ShapeInput, 0, 0, NULL, 0, ShapeSet, 0); XChangeProperty(d, bar.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1); XChangeProperty(d, dock.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
     if (pipe2(idx_pipe, O_NONBLOCK | O_CLOEXEC)) return 1; mode_ = (int)prop1(root, a_mode, 0); desk_ = (int)prop1(root, a_cur, 0); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && strcmp(un.sysname, "Krox"); }
     arrange(); XMapWindow(d, desk); read_wins(); look_around(); radar_read(); panels(); if (prop1(root, a_hud, 0)) hud_set(true); idx_refresh();
-    long tick = 0; bool dirty = true, db = true, dc = false, dp = false; double hud_t = 0; time_t radar_m = 0;
+    long tick = 0; bool dirty = true, db = true, dc = false, dp = false, said = false; double hud_t = 0; time_t radar_m = 0;
     while (!quit) {
         while (XPending(d)) {
             XEvent e; XNextEvent(d, &e);
@@ -85,12 +85,12 @@ int main(void) {
         }
         static bool ad, ap, ac, an; if (dirty || db) draw_bar(); if (dirty || ad) ad = draw_dock(); if (dp || ap) ap = draw_pal(); double t = now_ms(); if (ctl.up && t - ctl_read > 1000) dc = true; if (dc || ac) ac = draw_ctl(); if (nnote && t > note_[0].till) note_next(); if (an || (nnote && msg.up && nin.x == 0)) an = draw_note(); if (hud.up && t - hud_t > 500) { hud_t = t; if (!ctl.up) read_cores(); draw_hud(); }
         if (an == false && nnote && nin.x < 1 && msg.up) an = true; dirty = db = dp = dc = false; XFlush(d); if (XPending(d)) continue; bool moving = ad || ap || ac || an;
-        struct pollfd f[4] = { { ConnectionNumber(d), POLLIN, 0 }, { volfd, POLLIN, 0 }, { ino, POLLIN, 0 }, { idx_pipe[0], POLLIN, 0 } };
+        if (!said) { said = true; XSync(d, False); guard_join("krox-bar"); } struct pollfd f[5] = { { ConnectionNumber(d), POLLIN, 0 }, { volfd, POLLIN, 0 }, { ino, POLLIN, 0 }, { idx_pipe[0], POLLIN, 0 }, { gd_fd, POLLIN, 0 } };
         /* the next look: five seconds on, or right at the full minute for the clock; while something moves, the next picture */
         struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); int left = 60000 - (int)((ts.tv_sec % 60) * 1000 + ts.tv_nsec / 1000000) + 5, wait = left < 5000 ? left : 5000; if (hud.up && wait > 500) wait = 500; if (ctl.up && wait > 500) wait = 500; if (nnote && msg.up) { int q = (int)(note_[0].till - t) + 5; if (q < wait) wait = q < 0 ? 0 : q; } if (moving) wait = 15;
-        int r = poll(f, 4, wait); if (f[2].revents & POLLIN) { char junk[4096]; while (read(ino, junk, sizeof junk) > 0) {} read_desk(); dsel = dhover = -1; paint_wall(); } if (f[3].revents & POLLIN) { idx_take(); if (pal.up) { pal_filter(); dp = true; } }
+        if (guard_lost() && wait > 200) wait = 200; int r = poll(f, 5, wait); if (f[4].revents) guard_read(); guard_again(); if (f[2].revents & POLLIN) { char junk[4096]; while (read(ino, junk, sizeof junk) > 0) {} read_desk(); dsel = dhover = -1; paint_wall(); } if (f[3].revents & POLLIN) { idx_take(); if (pal.up) { pal_filter(); dp = true; } }
         if (volfd >= 0 && f[1].revents && vol_read()) db = true; if (r > 0 && (f[0].revents & (POLLHUP | POLLERR))) break;
         static time_t last; time_t now = time(NULL); if (now - last >= 4 || now / 60 != last / 60) { last = now; db |= look_around(); if (++tick % 12 == 0 && volume >= 0) vol_ask(); struct stat s; char p[300]; snprintf(p, sizeof p, "%s/krox-radar", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp"); if (!stat(p, &s) && s.st_mtime != radar_m) { radar_m = s.st_mtime; radar_read(); db = true; } }
     }
-    XCloseDisplay(d); return 0;
+    guard_bye(); XCloseDisplay(d); return 0;
 }
