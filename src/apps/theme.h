@@ -18,7 +18,7 @@ static const char krox_css[] =
 "* { font-family: 'Barlow Semi Condensed'; font-size: 14.5px; outline-style: none; -gtk-icon-style: symbolic; }"
 "window, dialog, .background { background: @base; color: @fg; }"
 "label { color: @fg; } progressbar trough { background: @line; border: none; border-radius: 4px; min-height: 8px; } progressbar progress { background: @accent; border: none; border-radius: 4px; min-height: 8px; } switch { background: @line; border: none; border-radius: 0; } switch:checked { background: @accent; } switch slider { background: @fg; border: none; border-radius: 0; box-shadow: none; } .swatch { padding: 0; } .swatch:checked { border-color: @fg; } .muted, .muted label { color: @muted; } .big { font-size: 26px; font-weight: 700; } .huge { font-size: 44px; font-weight: 700; }"
-"label:disabled { color: @muted; }"
+"label:disabled { color: @muted; } .code { font-family: 'JetBrains Mono'; font-size: 10.5px; }"
 "button { background: @raised; color: @fg; border: 1px solid @line; border-radius: 9px; box-shadow: none; text-shadow: none; padding: 6px 14px; font-weight: 600; min-height: 22px; }"
 "button:hover { background: @line; } button:active, button:checked, button.go { background: @accent; border-color: @accent; color: @on; } button.go:hover { background: @accenthi; }"
 "button:disabled { color: @muted; background: @panel; } button:focus { border-color: @accenthi; }"
