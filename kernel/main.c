@@ -47,6 +47,7 @@ void trap_c(Regs *r) {
     }
     if (!user && n == 14 && ((r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) || (r->rip >= (u64)ustr && r->rip < (u64)ustr_end))) { r->rip = (u64)ucopy_bad; return; }
     if (user) {
+        extern bool show_errs; extern void last_calls(void); if (show_errs) last_calls();
         static const u8 sig[32] = { [0] = SIGFPE, [1] = SIGTRAP, [3] = SIGTRAP, [4] = SIGSEGV, [5] = SIGSEGV, [6] = SIGILL, [12] = SIGBUS, [13] = SIGSEGV, [14] = SIGSEGV, [16] = SIGFPE, [17] = SIGBUS, [19] = SIGFPE };
         sig_fault(n < 32 && sig[n] ? sig[n] : SIGILL, n == 0 ? 1 : 128, n == 14 ? a : r->rip); return;
     }
@@ -77,7 +78,7 @@ void kmain(u32 mb) {
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init();
     kprintf("\033[1;31mKrox\033[0m kernel 0.2, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init(); fs_init(img, len); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
-    char init[128] = "/sbin/init"; opt("init=", init, sizeof init); opt("trace=", trace_name, 16);
+    char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);
     extern void start_init(Thread *, const char *); start_init(t, init); idle_loop();

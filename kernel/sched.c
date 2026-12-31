@@ -17,7 +17,9 @@ static void run_timers(void) {
     if (lempty(&timed)) return;
     u64 n = now_ns(); EACH(i, &timed) { Thread *t = OF(i, Thread, tq); if (t->wake_at > n) break; ldel(&t->tq); t->timed = false; t->state = T_RUN; enqueue(t, true); }
 }
-u64 sc_n[512], sc_t[512], pf_n, pf_t;
+bool show_errs; static struct Rl { int tid, nr; u64 a, b, c, d; i64 v; } rl_[8192]; static u32 rl_n;
+void last_calls(void) { bool q = con_quiet; con_quiet = true; kprintf("-- last calls of %d %s\n", cur->tid, cur->comm); for (u32 i = 0; i < 8192; i++) { struct Rl *l = &rl_[(rl_n + i) & 8191]; if (l->tid == cur->tid) kprintf("  %d(%lx, %lx, %lx, %lx) = %ld\n", l->nr, l->a, l->b, l->c, l->d, l->v); } con_quiet = q; }
+ u64 sc_n[512], sc_t[512], pf_n, pf_t;
 void schedule(void) {
     Thread *o = cur; if (o && o->state == T_RUN) enqueue(o, false);
     u64 ts = rdtsc(); List *q; for (;;) {
@@ -61,7 +63,7 @@ int user_exit(Regs *r) {
 }
 int sys_c(Regs *r) {
     u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; cur->regs = r; cur->in_sys = true; cur->syscall = (int)r->rax; r->no = 256; r->err = r->rax;
-    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
+    u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (show_errs) { struct Rl *l = &rl_[rl_n++ & 8191]; *l = (struct Rl){ cur->tid, (int)nr, a1, a2, a3, r->r10, v }; } if (show_errs && v < 0 && v > -512 && v != -EAGAIN && v != -ENOENT && v != -ETIMEDOUT && v != -EINTR && v != -EINPROGRESS) { bool q = con_quiet; con_quiet = true; kprintf("[%d %s] call %lu(%lx, %lx, %lx, %lx) = %ld\n", cur->tid, cur->comm, nr, a1, a2, a3, r->r10, v); con_quiet = q; } if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
     return r->no != 256 || r->cs != 0x2b;
 }
 
