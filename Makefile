@@ -5,11 +5,11 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit build/krox-show
 all: $(BINS)
 build/krox-comp: src/comp/comp.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(C) -lxcb -ldl -lm
-build/krox-tasks: src/apps/tasks.c src/common/box.h src/common/guard.h src/apps/theme.h | build
+build/krox-tasks: src/apps/tasks.c src/apps/studio.h src/common/box.h src/common/guard.h src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
 build/krox-wm: src/wm/wm.c src/common/box.h src/common/guard.h src/common/ui.h src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(X) -lm
@@ -35,6 +35,8 @@ build/krox-bench: src/tools/bench.c | build
 	$(CC) $(CFLAGS) -o $@ $< -lpthread
 build/krox-edit: src/apps/edit.c src/apps/theme.h src/common/tr.h src/common/box.h src/common/guard.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
+build/krox-show: src/apps/show.c src/apps/theme.h src/common/tr.h src/common/box.h src/common/guard.h | build
+	$(CC) $(CFLAGS) -o $@ $< $(G) -lX11 -lXext -lm
 build/krox-splash: src/tools/splash.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(shell pkg-config --cflags --libs cairo) -lm
 build/krox-box: src/box/box.c src/common/box.h src/common/guard.h src/common/tr.h | build
