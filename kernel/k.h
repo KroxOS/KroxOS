@@ -121,7 +121,7 @@ typedef struct Node {
     u64 *pages; u64 npages; u64 base, basesz;                                                                            /* files: changed pages, and the packed original */
     char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks;
 } Node;
-typedef struct File { bool watched; int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
+typedef struct File { bool watched; List eps; /* the epolls that watch it */ int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
 void fs_init(const u8 *img, u64 len); Node *node_new(u32 mode); void node_put(Node *); static inline Node *node_get(Node *n) { n->ref++; return n; }
 i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dir, char *last); Node *mkpath(const char *path, u32 mode); Node *mkdev(const char *path, u32 mode, u32 rdev, const Ops *); Node *mkgen(const char *path, i64 (*g)(Node *, char *, size_t)); Node *mktext(const char *path, const char *text); Node *dir_find(Node *, const char *, size_t); i64 dir_add(Node *, const char *, Node *); void dir_del(Dent *);
 i64 node_read(Node *, void *, size_t, u64 off, bool user); i64 node_write(Node *, const void *, size_t, u64 off, bool user); i64 node_resize(Node *, u64); u64 node_page(Node *, u64 idx, bool write); bool node_img(Node *, u64 idx); char *node_path(Node *, char *buf, size_t);

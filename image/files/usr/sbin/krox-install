@@ -4,6 +4,8 @@
 #   1. it is a virtio disk (/dev/vd*: real computers have none), 2. it carries the serial KROXDISK, 3. it is empty, or KroxOS is on it already.
 # Says: "P percent", "S step", "E what went wrong".
 set -u -o pipefail; export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# In a mount space of its own: systemd sees a disk that was just made, and unmounts it again behind our back.
+[ -n "${KROX_NS:-}" ] || KROX_NS=1 exec unshare -m --propagation private bash "$(readlink -f "$0")" "$@"
 cd=/run/krox/cd; new=/run/krox/new; efi=/run/krox/efi; pid=
 fail() { echo "E $1"; exit 1; }
 find_disk() { # sets D and SIZE
@@ -40,6 +42,7 @@ install|update) ;;
 esac
 exec 9>/run/krox/install.lock; flock -n 9 || fail "busy"
 st=$(state); case "$1 ${st%% *}" in "install empty"|"install half"|"update installed") ;; *) fail "$st" ;; esac
+find_disk || fail "none"          # state looked at it in a shell of its own
 mkdir -p $new $efi
 if [ "$1" = install ]; then
     name=$(printf %s "${2:-krox}" | tr -d '\n\r:,=\\' | head -c 60); theme=${3:-kor}; lang=${4:-tr}; kb=${5:-tr,us}
@@ -66,8 +69,9 @@ for f in "${files[@]}"; do mv -f $new/$f.new $new/$f || fail "write"; done
 rm -rf "${new:?}/boot/grub.new"; cp -r $cd/boot/grub $new/boot/grub.new && cp $cd/krox/boot/grub.cfg $new/boot/grub.new/grub.cfg || fail "write"
 rm -rf "${new:?}/boot/grub"; mv $new/boot/grub.new $new/boot/grub
 cp -r $cd/EFI $efi/ && mkdir -p $efi/boot/grub && cp $cd/krox/boot/efi.cfg $efi/boot/grub/grub.cfg || fail "write"
+mountpoint -q $efi && mountpoint -q $new || fail "write"
 if [ "$1" = install ]; then
-    U=$new/data/up; H=$U/home/krox; chmod 755 $U; host=$(printf %s "$name" | iconv -f UTF-8 -t ASCII//TRANSLIT 2>/dev/null | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-' | sed 's/^-*//; s/-*$//' | head -c 30); host=${host:-krox}
+    U=$new/data/up; H=$U/home/krox; chmod 755 $U; host=$(printf %s "$name" | LC_ALL=C.UTF-8 sed 'y/çğıöşüâîûÇĞİÖŞÜÂÎÛ/cgiosuaiucgiosuaiu/' | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-' | sed 's/^-*//; s/-*$//' | head -c 30); host=${host:-krox}
     mkdir -p $U/etc $U/usr/share/applications $H/.config/krox $U/home; chmod 750 $H
     echo "$host" > $U/etc/hostname; printf '127.0.0.1 localhost %s\n::1 localhost\n' "$host" > $U/etc/hosts
     printf 'theme=%s\nwall=\nanim=1\nlang=%s\n' "$theme" "$lang" > $H/.config/krox/look; echo "$name" > $H/.config/krox/name; echo "$kb" > $H/.config/krox/keyboard
@@ -75,6 +79,10 @@ if [ "$1" = install ]; then
     chown -R 1000:1000 $H
 fi
 . /usr/lib/os-release; echo "${VERSION_ID_KROX:-0.4}" > $new/krox/installed
-sync; dd if=$cd/krox/boot/core.img of="${D}1" conv=fsync status=none && dd if=$cd/krox/boot/mbr.bin of="$D" bs=440 count=1 conv=fsync,notrunc status=none || fail "write"
 umount $efi && umount $new && sync || fail "write"
+mount -o ro "${D}2" $efi && diff -r $cd/EFI $efi/EFI >/dev/null && cmp -s $cd/krox/boot/efi.cfg $efi/boot/grub/grub.cfg || fail "verify"
+mount -o ro "${D}4" $new && diff -r -x grub.cfg $cd/boot/grub $new/boot/grub >/dev/null || fail "verify"
+umount $efi; umount $new
+# last of all the start code: the start script takes a disk that has it for a finished one
+dd if=$cd/krox/boot/core.img of="${D}1" conv=fsync status=none && dd if=$cd/krox/boot/mbr.bin of="$D" bs=440 count=1 conv=fsync,notrunc status=none && sync || fail "write"
 echo "P 100"; echo "S done"

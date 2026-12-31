@@ -44,7 +44,7 @@ static bool cd_once(u32 lba, const u64 *pg, u32 n) {
 }
 static bool cd_read(u32 lba, const u64 *pg, u32 n) { for (int i = 0; i < 5; i++) { if (cd_once(lba, pg, n)) return true; if (!hstart()) return false; } return false; }
 
-/* ---- where the image lies on the disc (ISO 9660) ---- */
+/* ---- where the image lies on the disc (ISO 9660, or a partition) ---- */
 static u32 img_lba; static u8 page1[PG] __attribute__((aligned(4096)));
 static bool sec(u32 lba) { u64 p = (u64)page1 - KBASE; return rd(lba, &p, 1); }
 static bool same_name(const u8 *a, u32 n, const char *b) { u32 i = 0; for (; i < n && a[i] != ';' && b[i]; i++) { u8 c = a[i]; if (c >= 'A' && c <= 'Z') c |= 32; if (c != (u8)b[i]) return false; } return !b[i] && (i == n || a[i] == ';'); }
@@ -53,7 +53,16 @@ static bool find(u32 *lba, u32 *len, const char *nm) {
     for (; at < end; at++) { if (!sec(at)) return false; for (u32 o = 0; o + 34 <= SEC2K && page1[o] >= 34 && o + page1[o] <= SEC2K; o += page1[o]) { u8 *r = page1 + o; if (33u + r[32] > r[0] || !same_name(r + 33, r[32], nm)) continue; if (r[25] & 0x80) return false; memcpy(lba, r + 2, 4); memcpy(len, r + 10, 4); return true; } }
     return false;
 }
+/* An installed KroxOS has the image in a partition of its own, as it is (GPT; only the first entries are looked at). */
+static bool part(const u8 *head) {
+    if (!sec(0) || memcmp(page1 + 512, "EFI PART", 8)) return false;
+    u64 at[16]; u32 size, n = 0; memcpy(&size, page1 + 512 + 84, 4); if (size < 128 || size > 256) return false;
+    for (u32 o = 1024; o + size <= PG && n < NEL(at); o += size) { u64 a; memcpy(&a, page1 + o + 32, 8); if (a && !(a & 3) && a >> 2 < 1ul << 31) at[n++] = a >> 2; }
+    for (u32 i = 0; i < n; i++) if (sec((u32)at[i]) && !memcmp(page1, head, 32)) { img_lba = (u32)at[i]; return true; }
+    return false;
+}
 static bool holds(const u8 *head) {
+    if (part(head)) return true;
     if (!sec(16) || memcmp(page1, "\1CD001", 6)) return false;
     u32 l, n; memcpy(&l, page1 + 158, 4); memcpy(&n, page1 + 166, 4); if (!find(&l, &n, "krox") || !find(&l, &n, "system.img") || !sec(l)) return false;
     if (memcmp(page1, head, 32)) return false;

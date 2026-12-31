@@ -13,7 +13,8 @@ Keep `-enable-kvm`: without it some QEMU versions have a bug that stops every .e
 Write the .iso to an empty USB stick with GNOME Disks ("Restore Disk Image") or balenaEtcher.
 **That stick is erased, so check twice that you picked the stick.** Then start the computer from it.
 Nothing is installed. Disks inside the computer are locked read-only by the kernel (`image/files/etc/udev/rules.d`).
-Everything you save is gone after a restart, unless you copy it to another USB stick.
+Started from the disc, everything you save is gone after a restart. The installer (krox-setup, krox-install) puts KroxOS on the virtual disk that
+`krox-ac.sh` makes; from then on files stay. It takes only an empty virtio disk with the serial KROXDISK, so no real disk can be chosen.
 
 ## Keys
 Super: apps. Super+E: Files. Super+T: Terminal. Super+arrows: maximize, halves. Alt+Tab. Super+Esc: kill a frozen program.

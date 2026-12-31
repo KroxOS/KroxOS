@@ -17,7 +17,7 @@ fi
 ln "$base" "$I/live/filesystem.squashfs"
 # our own programs and settings lie on top of it, a few hundred KB
 L="$W/layer"; top=$(dirname "$here"); mkdir -p "$L"; make -C "$top" install DESTDIR="$L" >/dev/null
-cp -a --no-preserve=ownership "$here/files/." "$L/"; mkdir -p "$L/home/krox"; cp "$L"/etc/skel/.bash* "$L/home/krox/"
+cp -a --no-preserve=ownership "$here/files/." "$L/"; mkdir -p "$L/home/krox"; cp "$L"/etc/skel/.bash* "$L/home/krox/"; : > "$L/home/krox/.hushlogin"
 chown -R 0:0 "$L"; chown -R 1000:1000 "$L/home/krox"; chmod 750 "$L/home/krox"; chmod 440 "$L/etc/sudoers.d/krox"
 git -C "$top" describe --always --dirty > "$L/etc/krox-build" 2>/dev/null || true
 mksquashfs "$L" "$I/live/krox.squashfs" -noappend -quiet -no-progress -comp zstd

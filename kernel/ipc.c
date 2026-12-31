@@ -34,7 +34,7 @@ i64 do_select(int n, u64 ur, u64 uw, u64 ux, u64 dl) {
  * Each watched file is in one of two states. Ready: on the short list that epoll_wait looks at. Armed: linked to the
  * queues of the file, whose next wake puts it on that list. So waiting costs as much as there is news, not files. */
 typedef struct Ep Ep; typedef struct Epi { List l, fl, rl; File *f; int fd; u32 ev; u64 data; Ep *ep; bool ready; PollCtx c; } Epi;
-struct Ep { List items, ready; Wq wq; }; static List all_epi; static const Ops ep_ops;
+struct Ep { List items, ready; Wq wq; }; static const Ops ep_ops;
 void ep_hit(Epi *x) { if (x->ready) return; x->ready = true; laddt(&x->ep->ready, &x->rl); wq_wake(&x->ep->wq); }
 static void ep_calm(Epi *x) { if (x->ready) { x->ready = false; ldel(&x->rl); } }
 static int ep_look(Epi *x, bool take) { /* what the file has now; armed again when that is nothing */
@@ -55,11 +55,11 @@ static int ep_poll(File *f, PollCtx *c) { Ep *e = f->priv; poll_on(c, &e->wq); i
 static void epi_free(Epi *x) { ep_calm(x); poll_end(&x->c); ldel(&x->l); ldel(&x->fl); kfree(x); }
 static void ep_close(File *f) { Ep *e = f->priv; EACH(i, &e->items) epi_free(OF(i, Epi, l)); wq_free(&e->wq); kfree(e); }
 static const Ops ep_ops = { .close = ep_close, .poll = ep_poll };
-void epoll_forget(File *f) { if (!f->watched) return; EACH(i, &all_epi) { Epi *x = OF(i, Epi, fl); if (x->f == f) epi_free(x); } }
+void epoll_forget(File *f) { if (!f->watched) return; EACH(i, &f->eps) epi_free(OF(i, Epi, fl)); f->watched = false; }
 i64 ep_create(int fl) { Ep *e = kzalloc(sizeof *e); li(&e->items); li(&e->ready); wq_init(&e->wq); File *f = file_new(&ep_ops, e, O_RDWR); int r = fd_add(f, fl & O_CLOEXEC, 0); if (r < 0) file_put(f); return r; }
 i64 ep_ctl(int efd, int op, int fd, u64 uev) {
     File *g = fd_file(efd), *f = fd_file(fd); if (!g || !f) return -EBADF; if (g->ops != &ep_ops || f == g) return -EINVAL; if (!f->ops || !f->ops->poll) return -EPERM; Ep *e = g->priv; struct __attribute__((packed)) { u32 e; u64 d; } v = { 0 }; if (op != 2 && GET(v, uev)) return -EFAULT;
-    Epi *x = NULL; EACH(i, &e->items) { Epi *y = OF(i, Epi, l); if (y->f == f && y->fd == fd) x = y; } if (op == 1) { if (x) return -EEXIST; x = kzalloc(sizeof *x); x->f = f; x->fd = fd; x->ep = e; f->watched = true; laddt(&e->items, &x->l); laddt(&all_epi, &x->fl); } else if (!x) return -ENOENT;
+    Epi *x = NULL; if (!f->watched) { f->watched = true; li(&f->eps); } EACH(i, &f->eps) { Epi *y = OF(i, Epi, fl); if (y->ep == e && y->fd == fd) x = y; } if (op == 1) { if (x) return -EEXIST; x = kzalloc(sizeof *x); x->f = f; x->fd = fd; x->ep = e; laddt(&e->items, &x->l); laddt(&f->eps, &x->fl); } else if (!x) return -ENOENT;
     if (op == 2) { epi_free(x); return 0; } x->ev = v.e; x->data = v.d; poll_off(&x->c); ep_hit(x); return 0;
 }
 i64 ep_wait(int efd, u64 u, int max, u64 dl) {
@@ -248,4 +248,4 @@ i64 do_futex(u64 a, int op, u32 v, u64 to, u64 a2, u32 v3) {
     case 7: { int more = 0; if (GET(w, a)) return -EFAULT; if ((w & 0x3fffffff) != (u32)cur->tid) return -EPERM; EACH(i, fb_(k1, k2)) { Fx *x = OF(i, Fx, l); more += x->key == k1 && x->key2 == k2; } w = more > 1 ? 0x80000000u : 0; PUT(a, w); fwake(k1, k2, 1, ~0u); return 0; }
     default: return -ENOSYS; }
 }
-void ipc_init(void) { li(&all_epi); li(&socks); li(&tfds); li(&sfds); li(&inos); for (int i = 0; i < 256; i++) li(&fxh[i]); }
+void ipc_init(void) { li(&socks); li(&tfds); li(&sfds); li(&inos); for (int i = 0; i < 256; i++) li(&fxh[i]); }
