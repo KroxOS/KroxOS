@@ -1,0 +1,19 @@
+# The Krox kernel
+Written from scratch, no Linux code. x86_64, one processor, started by GRUB (multiboot2) with BIOS or UEFI.
+It answers the same calls as Linux, so ready-made programs run on it unchanged: the X server, our desktop, and Wine for 64-bit Windows programs.
+
+It has no disk driver at all: it lives in RAM and cannot write to a disk.
+
+| File | What is in it |
+|---|---|
+| boot.S, main.c | start, interrupts, clock |
+| mm.c | memory, copy on write, what happens when memory is full |
+| sched.c, sig.c, exec.c | programs, threads, signals, starting files |
+| fs.c, mkimg.py | files, and the packer of the system image |
+| dev.c | screen, terminals, keyboard, mouse |
+| ipc.c | pipes, sockets, epoll, futex, timers |
+| procfs.c, sys.c | /proc, and the table of calls |
+
+Missing: network cards, sound, USB devices, graphics cards, more than one processor, 32-bit programs, disks.
+
+Build: `make kernel`, then `image/42-kernel-image.sh` packs the system for it.

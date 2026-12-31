@@ -26,3 +26,5 @@ The first image takes a minute or two. After a change in `src/` or `image/files/
 command (`30-iso.sh`): the big part is kept in `base.squashfs`, so it takes seconds.
 `downloads/` holds npp.zip (Notepad++ 8.7.5), dxvk.tar.gz (2.5.3), vkd3d.tar.zst (2.14.1), mono.tar.xz (wine-mono 8.1.0),
 and `sb/` (shim-signed and grub-efi-amd64-signed, unpacked). Tests: `make check`, `tests/test_boot.py ISO DISK`.
+
+Our own kernel is in `kernel/`, see `kernel/README.md`.
