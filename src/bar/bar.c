@@ -17,6 +17,7 @@
 #include <locale.h>
 #include <math.h>
 #include <poll.h>
+#include <sys/utsname.h>
 #include <sys/resource.h>
 #include <signal.h>
 #include <stdio.h>
@@ -540,7 +541,7 @@ int main(void) {
     XSetWindowAttributes a = { .override_redirect = True }; XChangeWindowAttributes(d, menu, CWOverrideRedirect, &a);
     XSelectInput(d, bar, ExposureMask | ButtonPressMask | PointerMotionMask | LeaveWindowMask); XSelectInput(d, menu, ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask);
     XChangeProperty(d, bar, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
-    XStoreName(d, bar, "KroxBar"); arrange(); XMapWindow(d, desk); XMapWindow(d, bar); read_wins(); look_around(); sound = !access("/usr/bin/wpctl", X_OK);
+    XStoreName(d, bar, "KroxBar"); arrange(); XMapWindow(d, desk); XMapWindow(d, bar); read_wins(); look_around(); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && strcmp(un.sysname, "Krox"); }      /* our own kernel has no sound yet */
     long tick = 0; bool dirty = true;
     while (!quit) {
         while (XPending(d)) {
