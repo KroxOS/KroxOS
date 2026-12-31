@@ -6,26 +6,36 @@ static Ts wall(void) { return ns_ts(boot_real + now_ns()); }
 Node *node_new(u32 mode) { Node *n = kzalloc(sizeof *n); n->ref = 1; n->mode = mode; n->nlink = 1; n->ino = next_ino++; n->at = n->mt = n->ct = wall(); li(&n->kids); wq_init(&n->wq); if ((mode & S_FMT) == S_DIR) n->nlink = 2; return n; }
 static void drop_pages(Node *n) { for (u64 i = 0; i < n->npages; i++) if (n->pages[i]) pput(n->pages[i]); kfree(n->pages); n->pages = NULL; n->npages = 0; }
 void unix_node_gone(Node *);
-void node_put(Node *n) { if (--n->ref > 0) return; if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); wq_free(&n->wq); kfree(n); }
+void node_put(Node *n) { if (--n->ref > 0) return; if (n->under) { Node *u = n->under; n->under = NULL; node_put(u); } if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); wq_free(&n->wq); kfree(n); }
 static u32 dh(Node *d, u32 h) { return (h ^ (u32)(d->ino * 2654435761u)) & 16383; }
 static Dent *dent(Node *d, const char *s, size_t n) { u32 h = hash_str(s, n); for (Dent *e = dhash[dh(d, h)]; e; e = e->hnext) if (e->dir == d && e->h == h && !strncmp(e->name, s, n) && !e->name[n]) return e; return NULL; }
-Node *dir_find(Node *d, const char *s, size_t n) { Dent *e = dent(d, s, n); if (e) return node_get(e->n); return d->lookup ? d->lookup(d, s, n) : NULL; }
+Node *dir_find(Node *d, const char *s, size_t n) { Dent *e = dent(d, s, n); if (e) { if (!e->n) return NULL; if (e->n->under) shade_fresh(e->n); return node_get(e->n); } if (d->under) return shade_find(d, s, n); return d->lookup ? d->lookup(d, s, n) : NULL; }
+static Dent *dent_new(Node *d, const char *s, Node *n) { size_t l = strlen(s); Dent *e = kmalloc(sizeof *e + l + 1); memcpy(e->name, s, l + 1); e->h = hash_str(s, l); e->dir = d; e->n = n ? node_get(n) : NULL; e->through = false; u32 b = dh(d, e->h); e->hnext = dhash[b]; dhash[b] = e; laddt(&d->kids, &e->sib); return e; }
+/* for ghost layers: no times change, and a real node keeps its real place */
+void dent_quiet(Node *d, const char *s, Node *n, bool through) { Dent *e = dent_new(d, s, n); e->through = through; if (through) return; if ((n->mode & S_FMT) == S_DIR) { n->parent = d; d->nlink++; } n->dent = e; }
+void dent_drop(Dent *e) { u32 b = dh(e->dir, e->h); for (Dent **p = &dhash[b]; *p; p = &(*p)->hnext) if (*p == e) { *p = e->hnext; break; } ldel(&e->sib); if (e->n) { if (!e->through) { if ((e->n->mode & S_FMT) == S_DIR) e->n->parent = NULL; if (e->n->dent == e) e->n->dent = NULL; } node_put(e->n); } kfree(e); }
 i64 dir_add(Node *d, const char *s, Node *n) {
-    size_t l = strlen(s); if (l > 255) return -ENAMETOOLONG; if (dent(d, s, l)) return -EEXIST;
-    Dent *e = kmalloc(sizeof *e + l + 1); memcpy(e->name, s, l + 1); e->h = hash_str(s, l); e->dir = d; e->n = node_get(n); u32 b = dh(d, e->h); e->hnext = dhash[b]; dhash[b] = e; laddt(&d->kids, &e->sib);
+    size_t l = strlen(s); if (l > 255) return -ENAMETOOLONG; Dent *was = dent(d, s, l); if (was && was->n) return -EEXIST; if (was) dent_drop(was);
+    Dent *e = dent_new(d, s, n);
     if ((n->mode & S_FMT) == S_DIR) { n->parent = d; n->dent = e; d->nlink++; } else if (!n->dent) n->dent = e;
     d->mt = d->ct = wall(); d->size += 32; return 0;
 }
 void inotify_kick(Node *dir, u32 mask, const char *name);
-void dir_del(Dent *e) { u32 b = dh(e->dir, e->h); for (Dent **p = &dhash[b]; *p; p = &(*p)->hnext) if (*p == e) { *p = e->hnext; break; } ldel(&e->sib); if ((e->n->mode & S_FMT) == S_DIR) { e->dir->nlink--; e->n->parent = NULL; } if (e->n->dent == e) e->n->dent = NULL; e->dir->mt = e->dir->ct = wall(); e->dir->size -= 32; node_put(e->n); kfree(e); }
+void dir_del(Dent *e) {
+    Node *d = e->dir; char nm[256]; memcpy(nm, e->name, strlen(e->name) + 1); if (!e->through && (e->n->mode & S_FMT) == S_DIR) d->nlink--; d->mt = d->ct = wall(); d->size -= 32; dent_drop(e);
+    if (d->under) { Node *low = dir_find(d->under, nm, strlen(nm)); if (low) { node_put(low); dent_new(d, nm, NULL); } }        /* the one below must not show again */
+}
 
 /* ---- bytes ---- */
 static bool fits(Node *n, u64 np) { if (np <= n->npages) return true; if (np > 1ul << 26) return false; u64 c = MAX(np, n->npages * 2); u64 *p = kmalloc(c * 8); if (n->pages) memcpy(p, n->pages, n->npages * 8); memset(p + n->npages, 0, (c - n->npages) * 8); kfree(n->pages); n->pages = p; n->npages = c; return true; }
 /* Page idx still comes from the image: its number there is base + idx. */
-bool node_img(Node *n, u64 i) { return n->base && i * PG < n->basesz && !(i < n->npages && n->pages[i]); }
+bool node_img(Node *n, u64 i) { if (n->under && !(i < n->npages && n->pages[i]) && !(i * PG < n->usz && node_img(n->under, i))) return false; return n->base && i * PG < n->basesz && !(i < n->npages && n->pages[i]); }
 /* The frame that holds page idx: its own copy, or the page of the image. write: make a copy that may change. */
 u64 node_page(Node *n, u64 i, bool w) {
     if (i < n->npages && n->pages[i]) return n->pages[i];
+    if (n->under) { /* a page of a ghost layer: seen from below until it is written */
+        u64 low = i * PG < n->usz ? node_page(n->under, i, false) : 0; if (!w) return low; if (!fits(n, i + 1)) return 0; u64 p; if (low) { p = palloc(); u64 k = MIN(PG, n->usz - i * PG); memcpy(P2V(p), P2V(low), k); if (k < PG) memset((u8 *)P2V(p) + k, 0, PG - k); } else p = pallocz(); n->own = true; return n->pages[i] = owned(p);
+    }
     bool b = n->base && i * PG < n->basesz; if (w && !fits(n, i + 1)) return 0;
     u64 bp = b ? img_page(n->base + i, n->base, n->base + UP(n->basesz, PG) / PG) : 0; if (!w) return bp;
     u64 p; if (b) { p = palloc(); u64 k = MIN(PG, n->basesz - i * PG); memcpy(P2V(p), P2V(bp), k); if (k < PG) memset((u8 *)P2V(p) + k, 0, PG - k); } else p = pallocz();
@@ -47,7 +57,7 @@ i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
     return (i64)done;
 }
 i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
-    size_t done = 0; if (n->seals & 8) return -EPERM;
+    size_t done = 0; n->own = true; if (n->seals & 8) return -EPERM;
     while (done < len) { if (!(done & 0xffff)) breathe(); if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done); if (!box_room_file() && !(i < n->npages && n->pages[i])) return done ? (i64)done : -ENOSPC; u64 p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
         done += k; if (off + done > n->size) n->size = off + done; }
@@ -57,8 +67,9 @@ i64 node_resize(Node *n, u64 sz) {
     if (sz < n->size && n->seals & 2) return -EPERM;
     if (sz > n->size && n->seals & 4) return -EPERM;
     if (sz >> PG * 0 >> 12 > 1ul << 26) return -EFBIG;
+    n->own = true;
     if (sz < n->size) {
-        if (sz < n->basesz && sz % PG) node_page(n, sz / PG, true);
+        if (n->under) { if (sz < n->usz) { if (sz % PG) node_page(n, sz / PG, true); n->usz = DOWN(sz, PG); } } else if (sz < n->basesz && sz % PG) node_page(n, sz / PG, true);
         for (u64 i = UP(sz, PG) / PG; i < n->npages; i++) if (n->pages[i]) { pput(n->pages[i]); n->pages[i] = 0; }
         if (sz % PG && sz / PG < n->npages && n->pages[sz / PG]) memset((u8 *)P2V(n->pages[sz / PG]) + sz % PG, 0, PG - sz % PG);
         if (sz < n->basesz) n->basesz = DOWN(sz, PG);
@@ -69,8 +80,8 @@ i64 node_resize(Node *n, u64 sz) {
 
 /* ---- names ---- */
 char *node_path(Node *n, char *b, size_t max) {
-    char *e = b + max - 1; *e = 0; if (n == root) { *--e = '/'; return e; }
-    for (; n != root; ) { Dent *d = n->dent; if (!d) return NULL; size_t l = strlen(d->name); if ((size_t)(e - b) < l + 1) return NULL; e -= l; memcpy(e, d->name, l); *--e = '/'; n = d->dir; }
+    char *e = b + max - 1; *e = 0; if (n == root || (n->under && n->parent == n)) { *--e = '/'; return e; }
+    for (; n != root && !(n->under && n->parent == n); ) { Dent *d = n->dent; if (!d) return NULL; size_t l = strlen(d->name); if ((size_t)(e - b) < l + 1) return NULL; e -= l; memcpy(e, d->name, l); *--e = '/'; n = d->dir; }
     return e;
 }
 /* 4 read, 2 write, 1 run or go through */
@@ -89,7 +100,7 @@ i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dirp, char *
         if ((at->mode & S_FMT) != S_DIR) { e = -ENOTDIR; break; } if (!may(at, 1)) { e = -EACCES; break; }
         size_t l = 0; while (p[l] && p[l] != '/') l++; if (l > 255) { e = -ENAMETOOLONG; break; } const char *rest = p + l; while (*rest == '/') rest++; bool fin = !*rest, slash = p[l] == '/';
         if (fin && dirp) { *dirp = node_get(at); if (last) { memcpy(last, p, l); last[l] = 0; } }
-        Node *n; if (l == 1 && p[0] == '.') n = node_get(at); else if (l == 2 && p[0] == '.' && p[1] == '.') n = node_get(at == (cur && cur->p->fs ? cur->p->fs->root : root) || !at->parent ? at : at->parent); else n = dir_find(at, p, l);
+        Node *n; if (l == 1 && p[0] == '.') n = node_get(at); else if (l == 2 && p[0] == '.' && p[1] == '.') { Node *top = cur && cur->p->fs ? cur->p->fs->root : root; n = at == top || !at->parent ? at : at->parent; if (top->under) n = ghost_up(n, top); node_get(n); } else n = dir_find(at, p, l);
         if (!n) { if (!(fin && dirp && !out)) e = fin && dirp ? 0 : -ENOENT; if (fin && dirp && out) e = 0; break; }
         if ((n->mode & S_FMT) == S_LNK && (!fin || follow || slash)) {
             char gen[512]; const char *t = n->link; if (n->gen) { i64 k = n->gen(n, gen, 511); if (k < 0) { e = k; node_put(n); break; } gen[k] = 0; t = gen; }

@@ -2,6 +2,7 @@
      krox-box PID... [freeze|thaw] [mem=MB|off] [cpu=PERCENT|off] [net=on|off]
      krox-box show PID
      krox-box run [mem=..] [cpu=..] [net=off] PROGRAM [ARGS]
+     krox-box ghost PROGRAM [ARGS]   it reads everything, and all it writes is gone when it ends
      krox-box prove           measures whether each limit really holds
    PID stands for the process and everything it started. cpu is a share of the whole processor. */
 #define _GNU_SOURCE
@@ -10,10 +11,14 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <linux/bpf.h>
+#include <grp.h>
 #include <poll.h>
+#include <pwd.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -113,12 +118,32 @@ static int linux_apply(Want *w) {
 static int linux_show(int pid, char *o, size_t m) {
     char d[1100], b[8192], net[4]; if (!box_dir(pid, d, sizeof d)) return 1; bool app = box_is_app(d); long long v[9] = { 0 }; int n = 0;
     if (app) { get_in(d, "cgroup.procs", b, sizeof b); for (char *s = b; (s = strchr(s, '\n')); s++) n++; get_in(d, "cgroup.freeze", b, sizeof b); v[0] = atoi(b); long long base = base_of(d); if (get_in(d, "memory.max", b, sizeof b) > 0 && isdigit((unsigned char)*b)) v[1] = atoll(b) + base; get_in(d, "memory.current", b, sizeof b); v[2] = atoll(b) + base; get_in(d, "memory.peak", b, sizeof b); v[3] = atoll(b) + base; get_in(d, "memory.events", b, sizeof b); v[4] = value(b, "oom_kill"); long q = 0, per = 100000; if (get_in(d, "cpu.max", b, sizeof b) > 0 && sscanf(b, "%ld %ld", &q, &per) == 2 && per) v[5] = q * 100 / per / sysconf(_SC_NPROCESSORS_ONLN); get_in(d, "cpu.stat", b, sizeof b); v[6] = value(b, "usage_usec") / 1000; v[7] = value(b, "nr_throttled"); v[8] = getxattr(d, "user.krox.net", net, sizeof net) > 0; }
-    snprintf(o, m, "box %s\nprocesses %d\nfrozen %lld\nmax_memory_bytes %lld\nmemory_bytes %lld\nmemory_peak_bytes %lld\nmemory_kills %lld\ncpu_quota_percent %lld\ncpu_ms %lld\ncpu_waits %lld\nnetwork_allowed %d\n", app ? strrchr(d, '/') + 5 : "0", n, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], !v[8]); return 0;
+    snprintf(o, m, "box %s\nprocesses %d\nfrozen %lld\nmax_memory_bytes %lld\nmemory_bytes %lld\nmemory_peak_bytes %lld\nmemory_kills %lld\ncpu_quota_percent %lld\ncpu_ms %lld\ncpu_waits %lld\nnetwork_allowed %d\nghost %d\n", app ? strrchr(d, '/') + 5 : "0", n, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], !v[8], app && getxattr(d, "user.krox.ghost", net, sizeof net) > 0); return 0;
 }
 
 static int show(int pid, char *o, size_t m) { char p[64]; snprintf(p, sizeof p, "/proc/%d/krox", pid); return box_krox() ? box_get(p, o, m) <= 0 : linux_show(pid, o, m); }
 static int apply(Want *w) { err_ = ""; int r = box_krox() ? krox_apply(w) : linux_apply(w); if (r && !quiet_) fprintf(stderr, "krox-box: %s\n", T(err_)); tell(); return r; }
 static int apply1(int pid, Want w) { np = 0; pids[np++] = pid; grow(); return apply(&w); }
+
+/* ================= ghost ================= */
+/* Linux, root: a private view of the whole system with a layer in memory on top. It belongs to this process and its children
+   alone, so it disappears with the last of them; there is nothing to clean up. */
+static int over(const char *low, const char *tmp, const char *name, const char *to) { char u[300], w[300], o[1000]; snprintf(u, sizeof u, "%s/%s.up", tmp, name); snprintf(w, sizeof w, "%s/%s.work", tmp, name); struct stat s; if (stat(low, &s) || mkdir(u, s.st_mode & 07777) || mkdir(w, 0700) || chown(u, s.st_uid, s.st_gid)) return -1; snprintf(o, sizeof o, "lowerdir=%s,upperdir=%s,workdir=%s", low, u, w); return mount("krox-ghost", to, "overlay", 0, o); }
+static bool own_mount(const char *p) { struct stat a, b; char u[300]; snprintf(u, sizeof u, "%s/..", p); return !stat(p, &a) && !stat(u, &b) && a.st_dev != b.st_dev; }
+static int ghost_root(uid_t uid, const char *cwd, char **cmd) {
+    static const char T_[] = "/run/krox-ghost"; mkdir(T_, 0700); if (unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) || mount("krox-ghost", T_, "tmpfs", MS_NOSUID, "size=60%,mode=755")) { perror("krox-box: ghost"); return 1; } char r[300], a[400]; snprintf(r, sizeof r, "%s/root", T_); mkdir(r, 0755);
+    if (over("/", T_, "sys", r)) { perror("krox-box: ghost layer"); return 1; } if (own_mount("/home")) { snprintf(a, sizeof a, "%s/home", r); if (over("/home", T_, "home", a)) { perror("krox-box: ghost layer of /home"); return 1; } } if (own_mount("/tmp")) { snprintf(a, sizeof a, "%s/tmp", r); if (over("/tmp", T_, "tmp", a)) { perror("krox-box: ghost layer of /tmp"); return 1; } }
+    static const char *real[] = { "/proc", "/sys", "/dev", "/run", "/tmp/.X11-unix" }; for (int i = 0; i < 5; i++) { snprintf(a, sizeof a, "%s%s", r, real[i]); if (mount(real[i], a, NULL, MS_BIND | MS_REC, NULL)) { perror(real[i]); return 1; } } snprintf(a, sizeof a, "%s/dev/shm", r); mount("krox-ghost", a, "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
+    if (chdir(r) || syscall(SYS_pivot_root, ".", ".") || umount2(".", MNT_DETACH)) { perror("krox-box: ghost root"); return 1; } struct passwd *p = getpwuid(uid); if (!p || initgroups(p->pw_name, p->pw_gid) || setresgid(p->pw_gid, p->pw_gid, p->pw_gid) || setresuid(uid, uid, uid)) { perror("krox-box: ghost user"); return 1; } setenv("HOME", p->pw_dir, 1); setenv("USER", p->pw_name, 1); setenv("LOGNAME", p->pw_name, 1); if (chdir(cwd) && chdir(p->pw_dir)) {} execvp(cmd[0], cmd); perror(cmd[0]); return 127;
+}
+/* A browser that runs already would open the page in its own, real window: in the layer it is not running. */
+static void ghost_env(void) { setenv("KROX_GHOST", "1", 1); setenv("GSETTINGS_BACKEND", "memory", 1); setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", 1); }
+static void ghost_locks(void) { const char *h = getenv("HOME"); static const char *l[] = { "Lock", "Socket", "Cookie" }; for (int i = 0; h && i < 3; i++) { char p[600]; snprintf(p, sizeof p, "%s/.config/BraveSoftware/Brave-Browser/Singleton%s", h, l[i]); unlink(p); } }
+static int ghost(char **cmd) {
+    char cwd[1000]; if (!getcwd(cwd, sizeof cwd)) strcpy(cwd, "/"); ghost_env();
+    if (box_krox()) { int p[2]; if (pipe(p)) return 1; pid_t c = fork(); if (!c) { char z; close(p[1]); if (read(p[0], &z, 1) != 1) _exit(1); close(p[0]); ghost_locks(); execvp(cmd[0], cmd); perror(cmd[0]); _exit(127); } close(p[0]); char f[64]; snprintf(f, sizeof f, "/proc/%d/krox", (int)c); if (box_put(f, "ghost 1\n")) { perror("krox-box: ghost"); close(p[1]); waitpid(c, NULL, 0); return 1; } if (write(p[1], "x", 1) != 1) return 1; close(p[1]); signal(SIGINT, SIG_IGN); int st; while (waitpid(c, &st, 0) < 0 && errno == EINTR) {} return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); }
+    box_new_app(); char d[1100]; if (box_dir(getpid(), d, sizeof d) && box_is_app(d)) setxattr(d, "user.krox.ghost", "1", 1, 0); char me[512], u[20], *a[300]; ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1); me[n > 0 ? n : 0] = 0; snprintf(u, sizeof u, "%d", (int)getuid()); int k = 0; a[k++] = "sudo"; a[k++] = "-n"; a[k++] = "-E"; a[k++] = me; a[k++] = "ghost-root"; a[k++] = u; a[k++] = cwd; for (int i = 0; cmd[i] && k < 299; i++) a[k++] = cmd[i]; a[k] = NULL; execvp("sudo", a); perror("krox-box: sudo"); return 1;
+}
 
 /* ================= does it hold? ================= */
 static int bad; static void line(bool ok, const char *w, const char *f, ...) __attribute__((format(printf, 3, 4)));
@@ -134,6 +159,8 @@ static int ask(void) { /* a question to the name server: 0 there was an answer, 
 }
 static int inside(void) { struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) }; socklen_t l = sizeof a; int s = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0); int r = bind(s, (struct sockaddr *)&a, l) || listen(s, 1) || getsockname(s, (struct sockaddr *)&a, &l) || connect(c, (struct sockaddr *)&a, l) ? errno : 0; close(s); close(c); return r; }
 static void net(volatile long *m) { m[0] = ask() + 1; while (!m[1]) ms(20); m[2] = ask() + 1; m[3] = inside() + 1; for (;;) pause(); }
+/* Reads, changes, deletes and makes files, and says how it went from inside. */
+static char gdir[600]; static int gcheck(void) { char p[800], b[100]; int bad_ = 0; snprintf(p, sizeof p, "%s/old", gdir); if (box_get(p, b, sizeof b) <= 0 || strcmp(b, "before")) bad_ |= 1; if (box_put(p, "AFTER!")) bad_ |= 2; box_get(p, b, sizeof b); if (strcmp(b, "AFTER!")) bad_ |= 4; snprintf(p, sizeof p, "%s/gone", gdir); if (unlink(p) || !access(p, F_OK)) bad_ |= 8; snprintf(p, sizeof p, "%s/new", gdir); int f = open(p, O_CREAT | O_WRONLY, 0600); if (f < 0 || write(f, "x", 1) != 1) bad_ |= 16; close(f); snprintf(p, sizeof p, "%s/dir", gdir); if (rmdir(p)) bad_ |= 32; int n = 0; DIR *q = opendir(gdir); struct dirent *e; while (q && (e = readdir(q))) n += e->d_name[0] != '.'; if (n != 2) bad_ |= 64; return bad_; }
 static void until(volatile long *v, double t) { double e = now() + t; while (!*v && now() < e) ms(20); }
 static int prove(void) {
     volatile long *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); Want no = { -1, -1, -1, -1 }, w; long c = sysconf(_SC_NPROCESSORS_ONLN); char b[4096]; struct utsname u; uname(&u); quiet_ = false; printf("%s %s\n", u.sysname, u.release);
@@ -143,6 +170,9 @@ static int prove(void) {
     printf("%s\n", T("Memory")); m[0] = m[1] = m[2] = 0; p = child(eat, m); w = no; w.mem = 64ll << 20; e = apply1(p, w); show(p, b, sizeof b); m[1] = 1; st = 0; k = now(); while (now() - k < 20 && !m[2] && *m <= 300 && waitpid(p, &st, WNOHANG) == 0) ms(20); long got = *m; line(!e && got >= 40 && got <= 64, "limit 64 MB", st ? T("got %ld MB, then the kernel ended it") : T("got %ld MB, then the kernel said: %s"), got, strerror((int)m[2])); if (!st) { kill(p, SIGKILL); waitpid(p, NULL, 0); } ms(300);
     m[0] = m[1] = m[2] = 0; p = child(eat, m); m[1] = 1; k = now(); while (now() - k < 20 && !m[2] && *m <= 300 && waitpid(p, &st, WNOHANG) == 0) ms(20); line(*m > 300, "the same without a limit", T("got %ld MB"), *m); kill(p, SIGKILL); waitpid(p, NULL, 0);
     printf("%s\n", T("Network")); m[0] = m[1] = m[2] = m[3] = 0; p = child(net, m); until(&m[0], 8); if (m[0] != 1) printf("  --  %s\n", T("no internet here, so only the refusal can be shown")); else line(true, "before: the name server", "%s", T("answered")); w = no; w.net = 0; e = apply1(p, w); m[1] = 1; until(&m[3], 12); line(!e && m[2] > 1 && m[2] - 1 != ETIMEDOUT, "with the network off", "%s", strerror((int)m[2] - 1)); line(m[3] == 1, "inside this machine", "%s", T(m[3] == 1 ? "still works" : "does not work")); kill(p, SIGKILL); waitpid(p, NULL, 0); line(!ask() || m[0] != 1, "other apps", "%s", T("still online"));
+    printf("%s\n", T("Ghost")); const char *h = getenv("HOME"); snprintf(gdir, sizeof gdir, "%s/.krox-prove-%d", h ? h : "/tmp", (int)getpid()); char f[4][800], z[100]; mkdir(gdir, 0700); static const char *nm[] = { "old", "gone", "new", "dir" }; for (int i = 0; i < 4; i++) snprintf(f[i], sizeof f[i], "%s/%s", gdir, nm[i]); for (int i = 0; i < 2; i++) { int q_ = open(f[i], O_CREAT | O_WRONLY | O_TRUNC, 0600); if (write(q_, "before", 6) < 0) {} close(q_); } mkdir(f[3], 0700);
+    pid_t gp = fork(); if (!gp) { char me[512]; ssize_t n = readlink("/proc/self/exe", me, sizeof me - 1); me[n > 0 ? n : 0] = 0; char *a_[] = { me, "ghost-check", gdir, NULL }; _exit(ghost(a_)); } waitpid(gp, &st, 0); line(WIFEXITED(st) && !WEXITSTATUS(st), "inside: reads, changes, deletes", "%s (%d)", T(WEXITSTATUS(st) ? "does not work" : "all of it worked"), WEXITSTATUS(st));
+    box_get(f[0], z, sizeof z); line(!strcmp(z, "before") && !access(f[1], F_OK) && access(f[2], F_OK) && !access(f[3], F_OK), "outside, after it closed", "%s", T("nothing changed, nothing was left")); for (int i = 0; i < 3; i++) unlink(f[i]); rmdir(f[3]); rmdir(gdir);
     printf(bad ? T("%d of the checks failed.\n") : T("All of it holds.\n"), bad); return bad != 0;
 }
 
@@ -150,12 +180,15 @@ static bool word(const char *a, Want *w) {
     char *e; if (!strcmp(a, "freeze")) w->frozen = 1; else if (!strcmp(a, "thaw")) w->frozen = 0; else if (!strcmp(a, "net=off")) w->net = 0; else if (!strcmp(a, "net=on")) w->net = 1; else if (!strcmp(a, "mem=off")) w->mem = 0; else if (!strcmp(a, "cpu=off")) w->cpu = 0;
     else if (!strncmp(a, "mem=", 4)) { long long v = strtoll(a + 4, &e, 10); if (v < 1 || v > 1 << 22 || (*e && strcasecmp(e, "m") && strcasecmp(e, "mb"))) return false; w->mem = v << 20; } else if (!strncmp(a, "cpu=", 4)) { long v = strtol(a + 4, &e, 10); if (v < 1 || v > 100 || (*e && strcmp(e, "%"))) return false; w->cpu = (int)v; } else return false; return true;
 }
-static int usage(void) { fprintf(stderr, "krox-box PID... [freeze|thaw] [mem=MB|off] [cpu=PERCENT|off] [net=on|off]\nkrox-box show PID\nkrox-box run [mem=MB] [cpu=PERCENT] [net=off] PROGRAM [ARGS]\nkrox-box prove\n"); return 2; }
+static int usage(void) { fprintf(stderr, "krox-box PID... [freeze|thaw] [mem=MB|off] [cpu=PERCENT|off] [net=on|off]\nkrox-box show PID\nkrox-box run [mem=MB] [cpu=PERCENT] [net=off] PROGRAM [ARGS]\nkrox-box ghost PROGRAM [ARGS]\nkrox-box prove\n"); return 2; }
 int main(int argc, char **argv) {
     Want w = { -1, -1, -1, -1 }; if (argc < 2) return usage();
     if (!strcmp(argv[1], "session")) { if (box_krox()) return 0; if (geteuid()) { char t[32]; snprintf(t, sizeof t, "%d", (int)getppid()); return as_root("session", t, NULL) != 0; } const char *u = getenv("SUDO_UID"); return argc < 3 || !u ? 2 : session(atoi(argv[2]), (uid_t)atoi(u)); }
     if (!strcmp(argv[1], "filter") && argc == 4) { const char *u = getenv("SUDO_UID"); struct stat s; char r[4096]; if (geteuid() || !u || !realpath(argv[2], r) || strncmp(r, CG "/", strlen(CG) + 1) || !box_is_app(r) || stat(r, &s) || s.st_uid != (uid_t)atoi(u)) return 1; return net_filter(r, !strcmp(argv[3], "on")); }
     if (!strcmp(argv[1], "prove")) return prove();
+    if (!strcmp(argv[1], "ghost-root")) { const char *u = getenv("SUDO_UID"); return geteuid() || !u || argc < 5 || atoi(u) != atoi(argv[2]) ? 1 : ghost_root((uid_t)atoi(argv[2]), argv[3], argv + 4); }
+    if (!strcmp(argv[1], "ghost-check")) { snprintf(gdir, sizeof gdir, "%s", argv[2]); return gcheck(); }
+    if (!strcmp(argv[1], "ghost")) return argc < 3 ? usage() : ghost(argv + 2);
     if (!strcmp(argv[1], "show")) { char b[4096]; if (argc != 3 || show(atoi(argv[2]), b, sizeof b)) return usage(); fputs(b, stdout); return 0; }
     if (!strcmp(argv[1], "run")) {
         int i = 2; while (i < argc && word(argv[i], &w)) i++; if (i >= argc || w.frozen >= 0) return usage();

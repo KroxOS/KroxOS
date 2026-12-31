@@ -42,7 +42,7 @@ int box_need(bool may_sleep) {
 
 /* ---- in and out ---- */
 void box_enter(Proc *p, Box *b) { p->box = b; if (b) b->n++; }
-void box_leave(Proc *p) { Box *b = p->box; if (!b) return; p->box = NULL; if (--b->n) return; mm_disown((u8)b->id); b->used = 0; b->id = -b->id; box[-b->id] = NULL; li(&b->wq.l); kfree(b); nbox--; }
+void box_leave(Proc *p) { Box *b = p->box; if (!b) return; p->box = NULL; if (--b->n) return; if (b->ghost) { Node *g = b->ghost; b->ghost = NULL; b->n++; ghost_free(g); b->n--; } mm_disown((u8)b->id); b->used = 0; b->id = -b->id; box[-b->id] = NULL; li(&b->wq.l); kfree(b); nbox--; }
 static Box *make(void) { if (!mm_owners()) return NULL; for (int i = 1; i < 256; i++) if (!box[i]) { Box *b = kzalloc(sizeof *b); b->id = i; b->net = true; b->tok_at = now_ns(); wq_init(&b->wq); nbox++; return box[i] = b; } return NULL; }
 /* Threads that sleep at the gate of the old box have to look at the new one: the old one stays until they are off its list. */
 static void move(Proc *p, Box *b) {
@@ -57,8 +57,8 @@ bool box_offline(void) { Box *b = cur->p->box; if (!b || b->net) return false; b
 /* ---- /proc/PID/krox ---- */
 i64 box_text(Proc *p, char *o, size_t m) {
     Box *b = p->box; int on = 0; u64 cpu = 0; if (b) { cpu = b->cpu; EACH(i, &procs) { Proc *q = OF(i, Proc, all); if (q->box == b) EACH(k, &q->threads) on += OF(k, Thread, inproc)->state == T_RUN; } }
-    return snprintf(o, m, "box %d\nprocesses %d\nfrozen %d\nthreads_ready %d\nmax_memory_bytes %lu\nmemory_bytes %lu\nmemory_peak_bytes %lu\nmemory_kills %lu\ncpu_quota_percent %u\ncpu_ms %lu\ncpu_waits %lu\nnetwork_allowed %d\nnetwork_denied %lu\n",
-        b ? b->id : 0, b ? b->n : 0, b ? b->frozen : 0, on, b ? b->max * PG : 0, b ? b->used * PG : 0, b ? b->peak * PG : 0, b ? b->kills : 0, b ? b->pct : 0, cpu / 1000000, b ? b->held : 0, b ? b->net : 1, b ? b->denied : 0);
+    return snprintf(o, m, "box %d\nprocesses %d\nfrozen %d\nthreads_ready %d\nmax_memory_bytes %lu\nmemory_bytes %lu\nmemory_peak_bytes %lu\nmemory_kills %lu\ncpu_quota_percent %u\ncpu_ms %lu\ncpu_waits %lu\nnetwork_allowed %d\nnetwork_denied %lu\nghost %d\n",
+        b ? b->id : 0, b ? b->n : 0, b ? b->frozen : 0, on, b ? b->max * PG : 0, b ? b->used * PG : 0, b ? b->peak * PG : 0, b ? b->kills : 0, b ? b->pct : 0, cpu / 1000000, b ? b->held : 0, b ? b->net : 1, b ? b->denied : 0, b && b->ghost);
 }
 static bool number(const char *s, u64 *v) { if (*s < '0' || *s > '9') return false; *v = 0; for (; *s >= '0' && *s <= '9'; s++) { if (*v > ~0ul / 10 - 9) return false; *v = *v * 10 + (u64)(*s - '0'); } return !*s; }
 static bool allowed(Proc *p) { return PRIV(cur->p) || (cur->p->euid == p->euid && cur->p->uid == p->uid && !cur->p->box); }      /* who sits in a box does not move its walls, nor those of others */
@@ -70,13 +70,15 @@ i64 box_set(Proc *p, char *s) {
         if (*s) {
             if (!v) return -EINVAL; *v++ = 0; if (!number(v, &x)) return -EINVAL;
             if (!strcmp(s, "join")) { Proc *q = proc_find((int)MIN(x, 0x7ffffffful)); if (!q || !q->box) return -ESRCH; if (!allowed(q)) return -EPERM; if (p->box == q->box) goto ok; move(p, q->box); goto ok; }
-            enum { FROZEN, CPU, MEM, NET, NKEY }; static const char *key[NKEY] = { "frozen", "cpu_quota_percent", "max_memory_bytes", "network_allowed" }; int k = 0; while (k < NKEY && strcmp(s, key[k])) k++;
+            enum { FROZEN, CPU, MEM, NET, GHOST, NKEY }; static const char *key[NKEY] = { "frozen", "cpu_quota_percent", "max_memory_bytes", "network_allowed", "ghost" }; int k = 0; while (k < NKEY && strcmp(s, key[k])) k++;
             u64 pages = x / PG; if (k == NKEY || (k == CPU ? x > 100 : k == MEM ? x && x < 1048576 : x > 1)) return -EINVAL;
             Box *b = p->box; if (k == FROZEN && x && (p == cur->p || (b && b == cur->p->box))) return -EDEADLK;
+            if (k == GHOST) { if (x != 1) return -EINVAL; if ((b && b->ghost) || !p->fs || p->fs->ref > 1 || p->nthreads > 1) return -EBUSY; }      /* only before it runs, and for good */
             if (!b) { if (!(b = make())) return -ENOMEM; move(p, b); }
             if (k == FROZEN) { b->frozen = x; if (!x) wq_wake(&b->wq); }
             else if (k == CPU) { b->pct = x == 100 ? 0 : (u32)x; b->tok_at = now_ns(); b->tok = brim(b); wq_wake(&b->wq); timer_soon(now_ns() + 1); }
             else if (k == MEM) { if (x && pages < b->used) return -EBUSY; b->max = pages; }       /* less than it holds now would only kill it */
+            else if (k == GHOST) { char pb[1024], *w = node_path(p->fs->cwd, pb, sizeof pb); Node *g = ghost_new(); b->ghost = node_get(g); Fs *f = p->fs, *mine = cur->p->fs; node_put(f->root); f->root = g; cur->p->fs = f; Node *c = NULL; if (w && walk(-100, w, true, &c, NULL, NULL) == 0 && c) { node_put(f->cwd); f->cwd = c; } else { node_put(f->cwd); f->cwd = node_get(g); } cur->p->fs = mine; }
             else { b->net = x; if (!x) cut_net(b); }
         }
 ok:     s = next;

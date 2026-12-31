@@ -76,7 +76,7 @@ typedef struct { int ref; struct File **f; u8 *cloexec; int n, low; } Fdt;     /
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
-typedef struct Box { int id, n; bool frozen, net; u32 pct; i64 tok; u64 tok_at, cpu, held, max, used, peak, kills, denied; Wq wq; } Box;      /* box.c; memory in frames, time in ns */
+typedef struct Box { int id, n; bool frozen, net; struct Node *ghost; u32 pct; i64 tok; u64 tok_at, cpu, held, max, used, peak, kills, denied; Wq wq; } Box;      /* box.c; memory in frames, time in ns */
 typedef struct Proc { bool keep, caps; Box *box; u64 vt[2], viv[2];
     int pid, ppid, pgid, sid; struct Proc *parent; List kids, sib, all, threads; int nthreads; Mm *mm; Fdt *fd; Fs *fs; Sighand *sh; Pending pend;
     u32 uid, gid, euid, egid, suid, sgid; int code; bool zombie, stopped, stop_told, cont_told, dead_group, dumpable; struct Tty *tty; Wq wait; char comm[16]; char *exe; u64 ut, st, cut, cst, start; int exitsig; u64 rl[16][2]; List timers; u64 alarm, alarm_iv; int nice, oom; int refs; bool execed; int pdeath;
@@ -114,7 +114,7 @@ static inline Ts ns_ts(u64 n) { return (Ts){ (i64)(n / SEC), (i64)(n % SEC) }; }
 enum { S_FIFO = 0010000, S_CHR = 0020000, S_DIR = 0040000, S_BLK = 0060000, S_REG = 0100000, S_LNK = 0120000, S_SOCK = 0140000, S_FMT = 0170000 };
 enum { O_WRONLY = 1, O_RDWR = 2, O_ACC = 3, O_CREAT = 0100, O_EXCL = 0200, O_NOCTTY = 0400, O_TRUNC = 01000, O_APPEND = 02000, O_NONBLOCK = 04000, O_DIRECTORY = 0200000, O_NOFOLLOW = 0400000, O_CLOEXEC = 02000000, O_PATH = 010000000, O_TMPFILE = 020200000 };
 enum { POLLIN = 1, POLLPRI = 2, POLLOUT = 4, POLLERR = 8, POLLHUP = 16, POLLNVAL = 32, POLLRDNORM = 64, POLLWRNORM = 256, POLLRDHUP = 0x2000 };
-typedef struct Dent { List sib; struct Dent *hnext; struct Node *dir, *n; u32 h; char name[]; } Dent;
+typedef struct Dent { List sib; struct Dent *hnext; struct Node *dir, *n; /* NULL: a name taken away in a ghost layer */ u32 h; bool through; /* the real thing, seen through a layer */ char name[]; } Dent;
 typedef struct PollCtx { Went *e; int n, cap; bool hit; struct Epi *ep; } PollCtx; void ep_hit(struct Epi *); void wq_free(Wq *);
 void poll_on(PollCtx *, Wq *); int poll_file(struct File *, PollCtx *);
 typedef struct Ops {
@@ -124,7 +124,7 @@ typedef struct Ops {
 typedef struct Node {
     int ref; u32 mode, uid, gid, nlink; u64 ino, size, rdev; Ts at, mt, ct; List kids; struct Node *parent; Dent *dent;      /* folders */
     u64 *pages; u64 npages; u64 base, basesz;                                                                            /* files: changed pages, and the packed original */
-    char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks;
+    char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks; struct Node *under; u64 usz; bool full, own, live;     /* ghost.c: what lies below, how much of it still shows, all names taken over, changed here, always the real one */
 } Node;
 typedef struct File { bool watched; List eps; /* the epolls that watch it */ int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
 void fs_init(const u8 *img, u64 len); void fs_over(const u8 *img, u64 len); Node *node_new(u32 mode); void node_put(Node *); static inline Node *node_get(Node *n) { n->ref++; return n; }
@@ -134,6 +134,9 @@ File *file_new(const Ops *, void *priv, u32 flags); void file_put(File *); stati
 i64 file_open(int dfd, const char *path, u32 flags, u32 mode, File **out); i64 sys_poll_core(void *fds, u64 n, u64 deadline);
 extern Node *root; void dev_init(void); void procfs_init(void);
 #define MKDEV(a, b) ((a) << 8 | (b))
+
+/* ---- ghost layers ---- */
+Node *shade_find(Node *d, const char *s, size_t n); void dir_fill(Node *d); Node *ghost_new(void); void ghost_free(Node *); Node *ghost_up(Node *n, Node *top); void shade_fresh(Node *);
 
 /* ---- devices ---- */
 typedef struct Tty Tty;
