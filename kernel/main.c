@@ -31,12 +31,14 @@ static void fpu_init(void) {
 void fpu_save(Thread *t) { if (have_xsave) __asm__ volatile("xsave (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else __asm__ volatile("fxsave (%0)" : : "r"(t->fpu) : "memory"); }
 void fpu_load(Thread *t) { if (have_xsave) __asm__ volatile("xrstor (%0)" : : "r"(t->fpu), "a"((u32)xmask), "d"(0) : "memory"); else __asm__ volatile("fxrstor (%0)" : : "r"(t->fpu) : "memory"); }
 
+void net_irq(int);
+void pic_open(int n) { if (n >= 8) outb(0xa1, inb(0xa1) & (u8)~(1 << (n - 8))); else outb(0x21, inb(0x21) & (u8)~(1 << n)); }
 static void eoi(u64 n) { if (n >= 40) outb(0xa0, 0x20); outb(0x20, 0x20); }
 void trap_c(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
     if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
-        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: break; } return;
+        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: net_irq((int)n - 32); break; } return;
     }
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
     if (n == 14 && a < USER_END && cur && cur->p->mm) {
@@ -74,7 +76,7 @@ void kmain(u32 mb) {
     }
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init();
     kprintf("\033[1;31mKrox\033[0m kernel 0.2, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init(); fs_init(img, len); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init();
+    sched_init(); fs_init(img, len); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

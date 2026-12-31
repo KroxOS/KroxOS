@@ -221,4 +221,6 @@ int copy_in(void *k, const void *u, size_t n) { return user_ok(u, n) ? ucopy(k, 
 int copy_out(void *u, const void *k, size_t n) { return user_ok(u, n) ? ucopy(u, k, n) : -EFAULT; }
 i64 str_in(char *k, const void *u, size_t max) { if (!user_ok(u, 1)) return -EFAULT; return ustr(k, u, MIN(max, USER_END - (u64)u)); }
 /* Makes device memory visible to the kernel, write combining. */
-void map_dev(u64 phys, u64 len) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS; u64 *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); pd[v >> 21 & 511] = a | 0x83 | 8; __asm__ volatile("invlpg (%0)" : : "r"(v)); } }
+static void map_big(u64 phys, u64 len, u64 fl) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS; u64 *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); pd[v >> 21 & 511] = a | 0x83 | fl; __asm__ volatile("invlpg (%0)" : : "r"(v)); } }
+void map_dev(u64 phys, u64 len) { map_big(phys, len, 8); }           /* the screen: writes may gather */
+void map_regs(u64 phys, u64 len) { map_big(phys, len, 0x18); }     /* registers: each access at once */

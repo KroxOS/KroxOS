@@ -49,7 +49,7 @@ int poll_sleep(u64 deadline) { return snooze(deadline, true); }
 
 void proc_timers(u64 now);
 void tick(Regs *r) {
-    static u64 last; u64 n = now_ns(); u64 dt = MIN(n - last, 20000000ul); last = n; run_timers(); proc_timers(n); if (!cur || !(r->cs & 3)) return;
+    static u64 last; u64 n = now_ns(); u64 dt = MIN(n - last, 20000000ul); last = n; { extern void net_tick(u64); net_tick(n); } run_timers(); proc_timers(n); if (!cur || !(r->cs & 3)) return;
     for (int i = 0; i < 2; i++) { u64 *v = &cur->p->vt[i]; if (*v) { if (*v > dt) *v -= dt; else { *v = cur->p->viv[i]; sig_send(cur->p, i ? SIGPROF : SIGVTALRM, NULL); } } }
     if (!lempty(&qhi) || --cur->slice <= 0) schedule();
 }

@@ -127,3 +127,9 @@ etc/default/locale
 etc/xdg/mimeapps.list
 usr/share/applications/krox-npp.desktop
 usr/share/applications/krox-run.desktop
+# internet
+usr/bin/curl
+usr/bin/wget
+etc/ssl/certs/ca-certificates.crt
+usr/lib/ssl/openssl.cnf
+etc/ssl/openssl.cnf
