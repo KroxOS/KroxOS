@@ -18,7 +18,7 @@ Proc *proc_find(int pid) { EACH(i, &procs) { Proc *p = OF(i, Proc, all); if (p->
 /* how long a thread may work and still count as quick */
 static int level(Thread *t, bool gave_way) { u64 ms = t->burst / tsc_khz; int n = t->p->nice; if (n >= 10) return 3; if (gave_way) return 2; return n < 0 && ms < 40 ? 0 : ms < 8 ? 1 : 2; }
 static void put_on(Thread *t, int l, bool front) { if (t->queued) return; if (lempty(&qs[l])) ran_at[l] = now_ns(); t->queued = true; t->lvl = l; if (front) ladd(&qs[l], &t->run); else laddt(&qs[l], &t->run); arm_ = true; if (!cur || cur->state != T_RUN || l < cur->lvl) resched = true; }
-static void enqueue(Thread *t, bool woken) { if (woken) t->burst = 0; put_on(t, level(t, false), false); }
+static void enqueue(Thread *t, bool woken) { if (woken && !t->tired) t->burst = 0;      /* who slept because its share was used up was not idle */ put_on(t, level(t, false), false); }
 static int top_level(void) { for (int i = 0; i < LV; i++) if (!lempty(&qs[i])) return i; return LV; }
 /* Who works or waits behind is never forgotten: after a while without a turn its level gets one. */
 static int pick(void) { static const u64 most[LV] = { 0, 0, 40000000, 250000000 }; u64 n = now_ns(); for (int i = 2; i < LV; i++) if (!lempty(&qs[i]) && n - ran_at[i] > most[i]) return i; return top_level(); }
@@ -28,6 +28,7 @@ static void arm(void) {
     arm_ = false; u64 n = now_ns(), at = soft_at; at = MIN(at, net_next()); if (!lempty(&timed)) at = MIN(at, OF(timed.n, Thread, tq)->wake_at);
     if (cur && top_level() < LV) at = MIN(at, slice_end);
     if (cur && (cur->p->vt[0] || cur->p->vt[1])) at = MIN(at, n + 4000000);
+    if (cur && cur->p->box) at = MIN(at, box_due(cur->p->box, n));
     at = MIN(at, n + 2 * SEC); if (at < armed || armed <= n) { armed = at; clock_at(at); }
 }
 void wake_t(Thread *t) { if (t->state == T_SLEEP) { t->state = T_RUN; t->wakeflag = true; if (t->timed) { ldel(&t->tq); t->timed = false; } enqueue(t, true); } }
@@ -43,7 +44,7 @@ void last_calls(void) { bool q = con_quiet; con_quiet = true; kprintf("-- last c
  u64 sc_n[512], sc_t[512], pf_n, pf_t;
 static bool gave_way;
 void schedule(void) {
-    Thread *o = cur; u64 ts = rdtsc(); if (o) { u64 ran = ts - o->t_in; o->st += ran; o->t_in = ts; o->burst += ts - o->t_run; if (o->state == T_RUN) { put_on(o, level(o, gave_way), now_ns() < slice_end && !gave_way); } }
+    Thread *o = cur; u64 ts = rdtsc(); if (o) { u64 ran = ts - o->t_in; o->st += ran; o->t_in = ts; o->burst += ts - o->t_run; if (o->state != T_DEAD && o->p->box) box_ran(o->p->box, ts - o->t_run); o->t_run = ts; if (o->state == T_RUN) { put_on(o, level(o, gave_way), now_ns() < slice_end && !gave_way); } }
     gave_way = false; int l; while ((l = pick()) == LV) {
         /* nothing to do: the processor sleeps until an interrupt */
         Thread *keep = cur; cur = NULL; arm(); u64 a = rdtsc(); __asm__ volatile("sti; hlt; cli"); cur = keep; idle_tsc += rdtsc() - a;
@@ -84,8 +85,10 @@ void tick(Regs *r) {
 }
 /* Runs on every way back to a program. 1: registers were changed, take the slow way out. */
 int user_exit(Regs *r) {
-    cur->regs = r; int ch = 0; if (resched) schedule(); if (arm_) arm();
+    cur->regs = r; int ch = 0;
+again: for (;;) { if (cur->p->box) box_gate(); if (!resched) break; schedule(); } if (arm_) arm();
     while (sig_waiting(cur) || cur->has_saved || (cur->in_sys && r->no == 256 && (i64)r->rax == -ERESTART)) { u64 rip = r->rip, sp = r->rsp; sig_deliver(r, cur->in_sys); cur->in_sys = false; if (rip != r->rip || sp != r->rsp) ch = 1; if (!sig_waiting(cur) && !cur->has_saved) break; ch = 1; }
+    if (unlikely(resched || box_shut(cur->p)) && !cur->killed) goto again;      /* a signal may have made it wait, and meanwhile the gate was closed */
     cur->in_sys = false; u64 t = rdtsc(); cur->st += t - cur->t_in; cur->t_in = t; return ch;
 }
 int sys_c(Regs *r) {
@@ -120,7 +123,7 @@ i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if (fl & 0x10000) t = thread_new(o, 0);
     else {
         t = thread_new(NULL, 0); Proc *p = t->p; Proc *par = fl & 0x8000 ? o->parent : o; p->parent = par; p->ppid = par ? par->pid : 0; if (par) laddt(&par->kids, &p->sib);
-        p->pgid = o->pgid; p->sid = o->sid; p->tty = o->tty; p->uid = o->uid; p->gid = o->gid; p->euid = o->euid; p->egid = o->egid; p->suid = o->suid; p->sgid = o->sgid; p->exitsig = sig; p->nice = o->nice; memcpy(p->rl, o->rl, sizeof p->rl); memcpy(p->comm, o->comm, 16); p->exe = o->exe ? kstrdup(o->exe) : NULL;
+        p->pgid = o->pgid; p->sid = o->sid; p->tty = o->tty; p->uid = o->uid; p->gid = o->gid; p->euid = o->euid; p->egid = o->egid; p->suid = o->suid; p->sgid = o->sgid; p->exitsig = sig; p->nice = o->nice; box_enter(p, o->box); memcpy(p->rl, o->rl, sizeof p->rl); memcpy(p->comm, o->comm, 16); p->exe = o->exe ? kstrdup(o->exe) : NULL;
         if (fl & 0x100) { p->mm = o->mm; o->mm->ref++; } else p->mm = mm_fork(o->mm);
         if (fl & 0x400) { p->fd = o->fd; o->fd->ref++; } else p->fd = fdt_copy(o->fd);
         if (fl & 0x200) { p->fs = o->fs; o->fs->ref++; } else { p->fs = kmalloc(sizeof(Fs)); *p->fs = *o->fs; p->fs->ref = 1; node_get(p->fs->cwd); node_get(p->fs->root); }
@@ -157,7 +160,7 @@ void proc_exit(int code, bool group) {
         p->fs = NULL; if (!--p->sh->ref) kfree(p->sh);
         p->sh = NULL; Proc *in = proc_find(1);
         EACH(i, &p->kids) { Proc *k = OF(i, Proc, sib); ldel(&k->sib); k->parent = in; k->ppid = 1; laddt(&in->kids, &k->sib); if (k->pdeath) sig_send(k, k->pdeath, NULL); if (k->zombie) wq_wake(&in->wait); }
-        p->zombie = true; Proc *par = p->parent; bool gone = !par;
+        box_leave(p); p->zombie = true; Proc *par = p->parent; bool gone = !par;
         if (par) { Sigact *a = &par->sh->a[SIGCHLD]; bool ign = p->exitsig == SIGCHLD && (a->h == 1 || a->flags & 2); Siginfo si = { .signo = p->exitsig, .code = p->code & 127 ? 2 : 1 }; si.k.pid = p->pid; si.k.uid = (i32)p->uid; si.k.status = p->code & 127 ? p->code & 127 : p->code >> 8 & 255; if (p->exitsig) sig_send(par, p->exitsig, &si); wq_wake(&par->wait); if (ign) gone = true; }
         if (gone) reap(p);
     }

@@ -29,7 +29,7 @@ u64 node_page(Node *n, u64 i, bool w) {
     bool b = n->base && i * PG < n->basesz; if (w && !fits(n, i + 1)) return 0;
     u64 bp = b ? img_page(n->base + i, n->base, n->base + UP(n->basesz, PG) / PG) : 0; if (!w) return bp;
     u64 p; if (b) { p = palloc(); u64 k = MIN(PG, n->basesz - i * PG); memcpy(P2V(p), P2V(bp), k); if (k < PG) memset((u8 *)P2V(p) + k, 0, PG - k); } else p = pallocz();
-    return n->pages[i] = p;
+    return n->pages[i] = owned(p);
 }
 i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
     if (off >= n->size) return 0;
@@ -48,7 +48,7 @@ i64 node_read(Node *n, void *to, size_t len, u64 off, bool user) {
 }
 i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
     size_t done = 0; if (n->seals & 8) return -EPERM;
-    while (done < len) { if (!(done & 0xffff)) breathe(); if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done), p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
+    while (done < len) { if (!(done & 0xffff)) breathe(); if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done); if (!box_room_file() && !(i < n->npages && n->pages[i])) return done ? (i64)done : -ENOSPC; u64 p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
         done += k; if (off + done > n->size) n->size = off + done; }
     n->mt = n->ct = wall(); return (i64)done;

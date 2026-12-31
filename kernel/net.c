@@ -146,6 +146,8 @@ static void tcp_end(Tcb *t, int err) {
     Sock *q = t->q, *s = q->peer; if (s) { if (err) s->err = err; s->connecting = false; q->peer = s->peer = NULL; s->act++; wq_wake(&s->wq); sk_put(q); sk_put(s); } wq_wake(&q->wq); q->net = NULL; q->closed = true; sk_put(q);
     EACH(i, &t->ooo) { Seg *g = OF(i, Seg, l); ldel(&g->l); kfree(g); } ldel(&t->l); kfree(t);
 }
+/* The program may no longer use the network: the other side hears it at once. */
+void net_cut(Sock *q) { Tcb *t = q->net; if (!t) return; if (t->st == OPEN) seg(t, t->nxt, RST | ACK, 0, 0); tcp_end(t, ENETDOWN); flush(); when(); }
 static void out(Tcb *t) {
     if (t->st != OPEN) return; Sock *q = t->q; u32 total = q->qlen; bool fin = !q->peer || q->peer->shut_w; u32 wnd = MIN(t->swnd, t->cwnd); if (t->probe && !wnd) wnd = 1;
     for (;;) {

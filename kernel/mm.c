@@ -5,6 +5,7 @@ extern char _end[]; extern u64 pml4[];
    two bytes for each frame. What was freed last is given first, because it is still warm. */
 u64 mem_total, mem_free; static u16 *refs; static u64 nframes; enum { FIXED = 0xffff };      /* FIXED: not ours to count or free */
 typedef struct Free { struct Free *n, *p; } Free; static Free *flist; static struct { u64 a, e; } rg[24]; static int nrg;
+static u8 *own;        /* which box a frame counts for; the table exists only once there is a box */
 static void give(u64 p) { Free *f = P2V(p); f->n = flist; f->p = NULL; if (flist) flist->p = f; flist = f; }
 static void unlist(u64 p) { Free *f = P2V(p); if (f->p) f->p->n = f->n; else flist = f->n; if (f->n) f->n->p = f->p; }
 static void fresh(u64 a) { if (nrg && rg[nrg - 1].e == a) rg[nrg - 1].e = a + PG; else if (nrg < (int)NEL(rg)) { rg[nrg].a = a; rg[nrg++].e = a + PG; } else return; refs[a / PG] = 0; mem_free++; }
@@ -57,7 +58,7 @@ u64 palloc(void) {
 u64 pallocz(void) { u64 p = palloc(); void *d = P2V(p); u64 n = 512; __asm__ volatile("rep stosq" : "+D"(d), "+c"(n) : "a"(0) : "memory"); return p; }
 void pref(u64 p) { if (p / PG < nframes && refs[p / PG] < FIXED) refs[p / PG]++; }     /* one that reaches the end of the scale stays for good */
 u32 pcount(u64 p) { return p / PG < nframes && refs[p / PG] != FIXED ? refs[p / PG] : ~0u; }
-void pput(u64 p) { p = DOWN(p, PG); u64 i = p / PG; if (i >= nframes || refs[i] == FIXED) return; if (!refs[i]) panic("page %lx freed twice", p); if (!--refs[i]) { give(p); mem_free++; } }
+void pput(u64 p) { p = DOWN(p, PG); u64 i = p / PG; if (i >= nframes || refs[i] == FIXED) return; if (!refs[i]) panic("page %lx freed twice", p); if (!--refs[i]) { if (own && own[i]) { box_free_frame(own[i]); own[i] = 0; } give(p); mem_free++; } }
 /* What GRUB loaded and is no longer needed. */
 void pmm_give(u64 p, u64 len) { for (u64 i = p / PG; i < UP(p + len, PG) / PG; i++) if (i < nframes && refs[i] == FIXED) { refs[i] = 0; give(i * PG); mem_free++; } }
 /* n frames in a row, for large blocks: from a range that was never used, else by searching the table. */
@@ -70,6 +71,11 @@ u64 pcontig(u32 n) {
             u64 a = i + 1 - n; from = i + 1; for (u64 k = a; k <= i; k++) { unlist(k * PG); refs[k] = 1; } mem_free -= n; return a * PG; } }
     panic("Out of memory in a row (%u pages)", n);
 }
+
+/* ---- who a frame counts for ---- */
+bool mm_owners(void) { if (own) return true; u32 n = (u32)(UP(nframes, PG) / PG); if (mem_free < n + 8192 && !mem_want(n + 8192)) return false; own = P2V(pcontig(n)); memset(own, 0, nframes); return true; }
+u64 owned(u64 p) { u8 id; if (own && p && (id = box_id()) && !own[p / PG]) { own[p / PG] = id; box_pay(1); } return p; }
+void mm_disown(u8 id) { if (own) for (u64 i = 0; i < nframes; i++) if (own[i] == id) own[i] = 0; }
 
 /* ---- small blocks: sizes in powers of two and one step between, each page of one size ---- */
 typedef struct Slab { u32 size, magic; u32 pages; u32 pad; } Slab;
@@ -97,7 +103,7 @@ void *krealloc(void *p, size_t n) { if (!p) return kmalloc(n); if (ksize(p) >= n
 /* ---- address spaces ---- */
 #define ADDR(e) ((e) & 0x000ffffffffff000ul)
 static u64 *pte(Mm *m, u64 a, bool make) {
-    u64 *t = P2V(m->cr3); for (int s = 39; s > 12; s -= 9) { u64 i = a >> s & 511; if (!(t[i] & 1)) { if (!make) return NULL; t[i] = pallocz() | 7; } t = P2V(ADDR(t[i])); }
+    u64 *t = P2V(m->cr3); for (int s = 39; s > 12; s -= 9) { u64 i = a >> s & 511; if (!(t[i] & 1)) { if (!make) return NULL; t[i] = owned(pallocz()) | 7; } t = P2V(ADDR(t[i])); }
     return &t[a >> 12 & 511];
 }
 static inline void inv(u64 a) { __asm__ volatile("invlpg (%0)" : : "r"(a) : "memory"); }
@@ -193,22 +199,29 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
         if (write && !(*p & PTE_W)) { u64 old = ADDR(*p);
             if (shared && !(*p & PTE_DEV) && v->n) { u64 now = node_page(v->n, (a - v->a + v->off) / PG, true); if (!now) return SIGBUS; if (now != old) { pref(now); pput(old); } *p = now | 7 | nx; }
             else if (shared || *p & PTE_DEV || pcount(old) == 1) *p |= PTE_W;
-            else { u64 n = palloc(); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); pput(old); *p = n | 7 | nx; } }
+            else { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; u64 n = owned(palloc()); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); pput(old); *p = n | 7 | nx; } }
         inv(a); return 0;
     }
     if (v->phys) { *p = (v->phys + (a - v->a)) | 7 | 8 | nx | PTE_DEV; m->rss++; return 0; }
-    if (!v->n) { *p = pallocz() | 5 | (v->prot & PROT_W ? PTE_W : 0) | nx; m->rss++; return 0; }
+    if ((!v->n || write) && !v->phys) { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; }
+    if (!v->n) { *p = owned(pallocz()) | 5 | (v->prot & PROT_W ? PTE_W : 0) | nx; m->rss++; return 0; }
     u64 idx = (a - v->a + v->off) / PG; if (idx * PG >= UP(v->n->size, PG)) return SIGBUS;
     if (may_sleep && node_img(v->n, idx) && !img_has(v->n->base + idx)) { /* from the disc: others run meanwhile, and then the program tries again */
         Node *n = node_get(v->n); img_fetch(n->base + idx, n->base, n->base + UP(n->basesz, PG) / PG); node_put(n); return 0; }
     u64 f = node_page(v->n, idx, shared && write);
-    if (write && !shared) { u64 n; if (f) { n = palloc(); memcpy(P2V(n), P2V(f), PG); } else n = pallocz(); *p = n | 7 | nx; m->rss++; return 0; }
+    if (write && !shared) { u64 n; if (f) { n = palloc(); memcpy(P2V(n), P2V(f), PG); } else n = pallocz(); *p = owned(n) | 7 | nx; m->rss++; return 0; }
     if (!f) { f = node_page(v->n, idx, true); if (!f) return SIGBUS; }
     pref(f); *p = f | 5 | nx | (shared && write ? PTE_W : 0) | (node_img(v->n, idx) ? PTE_IMG : 0); m->rss++;
     /* neighbours that are already in memory come along: saves most faults of a program start */
     if (!shared) { u64 lo = MAX(v->a, DOWN(a, 16 * PG)), hi = MIN(v->e, DOWN(a, 16 * PG) + 16 * PG); u64 *t = p - (a >> 12 & 511);
         for (u64 x = lo; x < hi; x += PG) { u64 *q = &t[x >> 12 & 511]; if (*q & 1) continue; u64 j = (x - v->a + v->off) / PG; if (j * PG >= UP(v->n->size, PG)) break; bool im = node_img(v->n, j); if (im && !img_has(v->n->base + j)) continue; u64 g = node_page(v->n, j, false); if (g) { pref(g); *q = g | 5 | nx | (im ? PTE_IMG : 0); m->rss++; } } }
     return 0;
+}
+/* A program that already runs comes into a box: what it holds alone now counts there. Pages of the image do not, they can be read again. */
+u64 mm_own(Mm *m, u8 id) {
+    u64 k = 0; u64 *a = P2V(m->cr3); for (int i = 0; i < 256; i++) if (a[i] & 1) { u64 *b = P2V(ADDR(a[i])); for (int j = 0; j < 512; j++) if (b[j] & 1) { u64 *c = P2V(ADDR(b[j])); for (int l = 0; l < 512; l++) if (c[l] & 1) { u64 *t = P2V(ADDR(c[l]));
+        for (int z = 0; z < 512; z++) { u64 e = t[z], f = ADDR(e) / PG; if (!(e & 1) || e & (PTE_DEV | PTE_IMG) || f >= nframes || refs[f] == FIXED || own[f] == id) continue; if (own[f]) box_free_frame(own[f]); own[f] = id; k++; } } } }
+    return k;
 }
 Mm *mm_fork(Mm *o) {
     Mm *m = mm_new(); u64 cr = m->cr3; *m = *o; m->cr3 = cr; m->ref = 1; m->cap = m->nv = o->nv; m->v = kmalloc((size_t)MAX(o->nv, 1) * sizeof(Vma)); memcpy(m->v, o->v, (size_t)o->nv * sizeof(Vma)); m->rss = 0;

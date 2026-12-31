@@ -1,0 +1,33 @@
+/* Limits of an app, on both kernels: ours (/proc/PID/krox) and Linux (one cgroup for each app, inside the session's own). */
+#ifndef BOX_H
+#define BOX_H
+#include <dirent.h>
+#include <fcntl.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+#define CG "/sys/fs/cgroup"
+static inline bool box_krox(void) { static int k = -1; if (k < 0) { struct utsname u; k = !uname(&u) && !strcmp(u.sysname, "Krox"); } return k; }
+static inline ssize_t box_get(const char *path, char *b, size_t n) { int f = open(path, O_RDONLY | O_CLOEXEC); if (f < 0) { *b = 0; return -1; } ssize_t k = read(f, b, n - 1); close(f); b[k > 0 ? k : 0] = 0; return k; }
+static inline int box_put(const char *path, const char *s) { int f = open(path, O_WRONLY | O_CLOEXEC); if (f < 0) return -1; ssize_t k = write(f, s, strlen(s)); close(f); return k < 0 ? -1 : 0; }
+/* The folder of the cgroup a process is in. */
+static inline bool box_dir(int pid, char *o, size_t n) { char p[64], b[1024]; snprintf(p, sizeof p, "/proc/%d/cgroup", pid); if (box_get(p, b, sizeof b) <= 0) return false; char *s = strstr(b, "0::"); if (!s) return false; s += 3; s[strcspn(s, "\n")] = 0; snprintf(o, n, CG "%s", s); return true; }
+static inline bool box_is_app(const char *dir) { const char *l = strrchr(dir, '/'); return l && !strncmp(l, "/app-", 5); }
+static inline bool box_frozen(int pid) {
+    char p[1200], b[1024]; if (pid <= 1) return false;
+    if (box_krox()) { snprintf(p, sizeof p, "/proc/%d/krox", pid); return box_get(p, b, sizeof b) > 0 && strstr(b, "\nfrozen 1\n"); }
+    char d[1100]; if (!box_dir(pid, d, sizeof d) || !box_is_app(d)) return false; snprintf(p, sizeof p, "%s/cgroup.freeze", d); return box_get(p, b, sizeof b) > 0 && *b == '1';
+}
+/* Called in a new child, before exec: the app gets a cgroup of its own, so that all it ever uses is counted there. Our kernel
+   does not need it, and where the session has none nothing happens. What starts inside a limited app stays in it. */
+static inline void box_new_app(void) {
+    if (box_krox()) return; char d[1100], p[1200], b[64]; if (!box_dir(getpid(), d, sizeof d)) return; char *l = strrchr(d, '/');
+    if (box_is_app(d)) { static const char *lim[] = { "memory.max", "cpu.max" }; for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/%s", d, lim[i]); if (box_get(p, b, sizeof b) > 0 && strncmp(b, "max", 3)) return; } } else if (strcmp(l, "/main")) return;
+    *l = 0; DIR *q = opendir(d); struct dirent *e; while (q && (e = readdir(q))) if (!strncmp(e->d_name, "app-", 4)) { snprintf(p, sizeof p, "%s/%s", d, e->d_name); rmdir(p); } if (q) closedir(q);      /* those that ended: rmdir refuses the others */
+    snprintf(p, sizeof p, "%s/app-%d", d, (int)getpid()); if (mkdir(p, 0755)) return; strcat(p, "/cgroup.procs"); box_put(p, "0");
+}
+#endif

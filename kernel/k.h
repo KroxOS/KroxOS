@@ -76,14 +76,15 @@ typedef struct { int ref; struct File **f; u8 *cloexec; int n, low; } Fdt;     /
 typedef struct { int ref; struct Node *cwd, *root; u32 umask; } Fs;
 typedef struct Sq { struct Sq *n; Siginfo i; } Sq;
 typedef struct { u64 pend; Sq *q; } Pending;
-typedef struct Proc { bool keep, caps; u64 vt[2], viv[2];
+typedef struct Box { int id, n; bool frozen, net; u32 pct; i64 tok; u64 tok_at, cpu, held, max, used, peak, kills, denied; Wq wq; } Box;      /* box.c; memory in frames, time in ns */
+typedef struct Proc { bool keep, caps; Box *box; u64 vt[2], viv[2];
     int pid, ppid, pgid, sid; struct Proc *parent; List kids, sib, all, threads; int nthreads; Mm *mm; Fdt *fd; Fs *fs; Sighand *sh; Pending pend;
     u32 uid, gid, euid, egid, suid, sgid; int code; bool zombie, stopped, stop_told, cont_told, dead_group, dumpable; struct Tty *tty; Wq wait; char comm[16]; char *exe; u64 ut, st, cut, cst, start; int exitsig; u64 rl[16][2]; List timers; u64 alarm, alarm_iv; int nice, oom; int refs; bool execed; int pdeath;
     struct Node *procdir;
 } Proc;
 enum { T_RUN, T_SLEEP, T_STOP, T_DEAD };
 typedef struct Thread {
-    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int lvl; u64 burst, t_run; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask;
+    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int lvl; bool tired; u64 burst, t_run; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask;
 } Thread;
 extern Thread *cur; extern int nprocs; extern List procs; extern u64 stat_ctx, stat_fork;
 void sched_init(void); void schedule(void); void yield(void); void wake_t(Thread *); int wq_sleep(Wq *, u64 deadline, bool intr); void wq_wake(Wq *); void wq_wake_n(Wq *, int); static inline void wq_init(Wq *q) { li(&q->l); }
@@ -92,6 +93,10 @@ void tick(Regs *); void timer_soon(u64 at); void breathe(void); void clock_at(u6
 Thread *thread_new(Proc *, u64 stack_src); Thread *thread_find(int tid); Proc *proc_find(int pid); void proc_exit(int code, bool group) __attribute__((noreturn)); i64 do_clone(Regs *, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig); i64 do_wait(int pid, u64 st, int opt, u64 ru, u64 info, int idtype); i64 do_exec(const char *path, char **argv, char **envp, Regs *);
 void fpu_save(Thread *); void fpu_load(Thread *); extern u32 fpu_size;
 void proc_uname(char *six65);
+
+/* ---- limits ---- */
+void box_ran(Box *, u64 tsc); u64 box_due(Box *, u64 now); void box_gate(void); bool box_shut(Proc *); void box_enter(Proc *, Box *); void box_leave(Proc *); i64 box_text(Proc *, char *, size_t); i64 box_set(Proc *, char *); bool box_offline(void);
+void box_pay(u64 frames); u8 box_id(void); void box_free_frame(u8 id); bool box_room(u64 frames); bool box_room_file(void); int box_need(bool may_sleep); bool mm_owners(void); u64 mm_own(Mm *, u8 id); void mm_disown(u8 id); u64 owned(u64 frame);
 
 /* ---- signals ---- */
 void sig_send(Proc *, int sig, Siginfo *); void sig_send_t(Thread *, int sig, Siginfo *); void sig_group(int pgid, int sig); bool sig_waiting(Thread *); void sig_deliver(Regs *, bool from_sys); i64 sig_return(Regs *); void sig_fault(int sig, int code, u64 addr); bool sig_take(Pending *, int sig, Siginfo *);
@@ -140,6 +145,6 @@ enum { EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 
 
 #define PRIV(p) (!(p)->euid || (p)->caps)
 extern char trace_name[16];
-enum { EADDRNOTAVAIL = 99 };
+enum { EADDRNOTAVAIL = 99, EDEADLK = 35, ENETDOWN = 100 };
 bool may(struct Node *, int);
 #endif
