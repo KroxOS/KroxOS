@@ -30,7 +30,7 @@ typedef struct { Window w; char title[200]; bool hidden, urgent; double x0, x1; 
 typedef struct { char name[96], exec[256], hint[96], key[96], icon[200], file[96]; bool term; } App;
 typedef struct { char name[120], exec[700], icon[200]; } Desk;
 typedef struct { double x0, x1; int id; } Cell;
-enum { C_NONE, C_LAUNCH, C_LAYOUT, C_RAM, C_VOL, C_NET, C_BAT, C_CLOCK, C_PIN = 50, C_ID_WIN = 100 };
+enum { C_NONE, C_LAUNCH, C_LAYOUT, C_RAM, C_VOL, C_NET, C_BAT, C_CLOCK, C_UPD, C_PIN = 50, C_ID_WIN = 100 };
 
 static Display *d; static int scr, rr_base, xkb_base; static Window root, bar, menu, desk; static Pixmap wall;
 static const char *pins[] = { "krox-files.desktop", "brave-browser.desktop", "krox-term.desktop" }; enum { NPIN = 3 };
@@ -273,6 +273,7 @@ static void draw_bar(void) {
     snprintf(b, sizeof b, "%d MB", ram_mb()); r = cell(k, r, b, "RAM", C_TEXT, C_RAM);
     XkbStateRec st; memset(&st, 0, sizeof st); XkbGetState(d, XkbUseCoreKbd, &st);
     r = cell(k, r, st.group ? "US" : "TR", NULL, C_TEXT, C_LAYOUT);
+    { char un[64]; snprintf(un, sizeof un, "/tmp/krox-update.%d", (int)getuid()); if (!access(un, F_OK)) r = cell(k, r, "Update ready", NULL, C_REDHI, C_UPD); }
     /* always there: files, web, terminal */
     double x = 100; for (int i = 0; i < NPIN; i++) { App *a = app_file(pins[i]); if (!a) continue; if (hover == C_PIN + i) { ui_slab(k, x - 7, 1, 44, BARH - 1); ui_col(k, C_RAISED); cairo_fill(k); } put_icon(k, icon(a->icon, 26), x + 9, BARH / 2.0, 1); add_cell(x, x + 44, C_PIN + i); x += 44; }
     ui_slab(k, x + 4, 11, 1, BARH - 22); ui_col(k, C_LINE); cairo_fill(k); x += 10;
@@ -478,6 +479,7 @@ static void bar_click(XButtonEvent *e) {
     case C_VOL: spawn("exec krox-settings sound"); break;
     case C_NET: spawn("exec krox-settings wifi"); break;
     case C_RAM: spawn("exec krox-settings about"); break;
+    case C_UPD: spawn("exec krox-settings update"); break;
     default: break;
     }
 }

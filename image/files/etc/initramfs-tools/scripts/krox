@@ -23,6 +23,14 @@ krox_disk() { # the virtual disk KroxOS was installed on: only one with this ser
 	done
 	return 1
 }
+krox_update() { # a small update lies over the system; one that did not reach the desktop twice is left out again
+	U=/run/krox/disk/updates; [ -f $U/current ] || return 0
+	if [ -f $U/trial ]; then
+		n=$(cat $U/trial); if [ "${n:-0}" -ge 2 ]; then cat $U/current > $U/bad; cp $U/previous $U/current; rm -f $U/trial; touch $U/clean; else echo $((n + 1)) > $U/trial; fi
+	fi
+	if [ -f $U/clean ]; then rm -f /run/krox/disk/data/up/usr/bin/krox-* /run/krox/disk/data/up/usr/sbin/krox-*; rm -f $U/clean; fi
+	sync; cur=$(cat $U/current); [ -n "$cur" ] && [ -d "$U/$cur/root/usr" ] && low="$U/$cur/root:$low"
+}
 mountroot() {
 	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
 	n=0; mkdir -p /run/krox/cd /run/krox/ram /run/krox/disk; how=krox_find; grep -qw krox.disk /proc/cmdline && how=krox_disk
@@ -35,8 +43,8 @@ mountroot() {
 		echo "Copying KroxOS to RAM..."; mkdir -p /run/krox/copy; mount -t tmpfs -o size=3G krox-copy /run/krox/copy
 		if cp "$src"/*.squashfs /run/krox/copy/; then src=/run/krox/copy; umount /run/krox/cd; else umount /run/krox/copy; echo "Not enough RAM, going on from the stick"; fi
 	fi
-	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work; keep=/run/krox/ram
-	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=/run/krox/disk/data; mkdir -p $keep/up $keep/work; fi
+	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work; keep=/run/krox/ram; low=/run/krox/top:/run/krox/base
+	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=/run/krox/disk/data; mkdir -p $keep/up $keep/work; krox_update; fi
 	krox_pack "$src/filesystem.squashfs" /run/krox/base && krox_pack "$src/krox.squashfs" /run/krox/top || panic "The files on the stick are damaged. Write it again."
-	mount -t overlay -o noatime,lowerdir=/run/krox/top:/run/krox/base,upperdir=$keep/up,workdir=$keep/work krox "${rootmnt?}" || panic "KroxOS could not be put together."
+	mount -t overlay -o noatime,lowerdir=$low,upperdir=$keep/up,workdir=$keep/work krox "${rootmnt?}" || panic "KroxOS could not be put together."
 }

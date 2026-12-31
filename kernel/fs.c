@@ -124,6 +124,22 @@ void fs_init(const u8 *img, u64 len) {
     kfree(t); kprintf("System image: %u files, %lu MB, %s\n", n, total >> 20, img_in_ram() ? "in memory" : "read when needed"); if (!img_in_ram()) pmm_give(V2P(img), len);
 }
 
+/* An update: a second image, small and whole in memory. What is in it takes the place of what the first one has. */
+void fs_over(const u8 *img, u64 len) {
+    if (len < 32 || memcmp(img, "KROXIMG2", 8) || *(const u64 *)(img + 16) > len) return;
+    u32 n = *(const u32 *)(img + 8), files = 0; const Rec *r = (const Rec *)(img + 32); Node **t = kzalloc((size_t)n * 8); t[0] = node_get(root);
+    for (u32 i = 1; i < n; i++) {
+        const char *nm = (const char *)img + r[i].name; Node *d = t[r[i].parent], *old; if (!d || r[i].hard) continue;
+        old = dir_find(d, nm, strlen(nm)); if (old && (r[i].mode & S_FMT) == S_DIR && (old->mode & S_FMT) == S_DIR) { t[i] = old; continue; }
+        if (old) { node_put(old); EACH(k, &d->kids) { Dent *e = OF(k, Dent, sib); if (!strcmp(e->name, nm)) { dir_del(e); break; } } }
+        Node *x = t[i] = node_new(r[i].mode); x->uid = r[i].uid; x->gid = r[i].gid;
+        if ((x->mode & S_FMT) == S_REG) { if (r[i].size) node_write(x, img + r[i].data, r[i].size, 0, false); files++; } else if ((x->mode & S_FMT) == S_LNK) { x->link = kmalloc(r[i].size + 1); memcpy(x->link, img + r[i].data, r[i].size); x->link[r[i].size] = 0; x->size = r[i].size; }
+        x->mt = x->ct = x->at = (Ts){ (i64)r[i].mtime, 0 }; dir_add(d, nm, x);
+    }
+    for (u32 i = 0; i < n; i++) if (t[i]) node_put(t[i]);
+    kfree(t); kprintf("Update: %u files\n", files); pmm_give(V2P(img), len);
+}
+
 /* ---- open files ---- */
 File *file_new(const Ops *o, void *priv, u32 fl) { File *f = kzalloc(sizeof *f); f->ref = 1; f->ops = o; f->priv = priv; f->flags = fl; return f; }
 void epoll_forget(File *); void flock_drop(File *);

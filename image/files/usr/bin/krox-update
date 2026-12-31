@@ -1,0 +1,57 @@
+#!/bin/bash
+# krox-update check | install | back | started | watch
+# Small updates from the KroxOS page on GitHub. Each version is a folder on the virtual disk that is laid over the system at the
+# start, so nothing is overwritten and the one before is still there. Only what carries our signature is taken.
+# Says: "none", "new VERSION SIZE", "live", "own", "offline", "P percent", "S done", "E what".
+set -u; export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+url=${KROX_UPDATE_URL:-https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update}
+share=/usr/share/krox; [ -f "$share/update.pub" ] || share=$(dirname "$(readlink -f "$0")")
+disk=${KROX_DISK:-/run/krox/disk}; U=$disk/updates; note=/tmp/krox-update.$(id -u)
+have() { cat $share/version 2>/dev/null || echo 0.4; }
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
+get() { curl -fsSL --proto '=https${KROX_UPDATE_URL:+,http,tftp}' --connect-timeout 10 --max-time "${3:-600}" --max-filesize 100000000 -o "$2" "$url/$1"; }
+val() { sed -n "s/^$1=//p" "$T/index" | head -1; }
+look() { # fetches the signed list; sets V
+    get index "$T/index" 30 && get index.sig "$T/index.sig" 30 || return 1
+    openssl pkeyutl -verify -pubin -inkey $share/update.pub -rawin -in "$T/index" -sigfile "$T/index.sig" >/dev/null 2>&1 || return 2
+    V=$(val version); [[ $V =~ ^[0-9]+(\.[0-9]+)+$ ]] && [[ $(val file) =~ ^[a-z0-9.-]+$ ]] && [[ $(val sha256) =~ ^[0-9a-f]{64}$ ]] && [[ $(val size) =~ ^[0-9]+$ ]]
+}
+place() { [ "$(uname -s)" = Krox ] && { echo own; return 1; }; [ -f "$disk/krox/installed" ] || { echo live; return 1; }; }
+T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT
+case "${1:-}" in
+check)
+    place || exit 0; look; case $? in 0) ;; 2) echo "E signature"; exit 1 ;; *) echo offline; exit 1 ;; esac
+    if newer "$V" "$(have)" && [ "$(cat $U/bad 2>/dev/null)" != "$V" ] && [ "$(cat $U/current 2>/dev/null)" != "$V" ]; then echo "new $V $(val size)"; sed -n 's/^\(tr\|en\)=/\1 /p' "$T/index"
+    elif [ "$(cat $U/current 2>/dev/null)" = "$V" ] && newer "$V" "$(have)"; then echo "ready $V"; else echo none; fi ;;
+install)
+    [ "$(id -u)" = 0 ] || exec sudo -n KROX_UPDATE_URL="$url" "$(readlink -f "$0")" install
+    exec 9>/run/krox/update.lock; flock -n 9 || { echo "E busy"; exit 1; }
+    place && look || { echo "E signature"; exit 1; }
+    newer "$V" "$(have)" || { echo "S done"; exit 0; }
+    [ "$(val base)" = "$(cat $disk/krox/installed)" ] || { echo "E base"; exit 1; }
+    [ $(( $(df -B1 --output=avail $disk | tail -1) )) -gt $(( $(val size) * 8 + 50000000 )) ] || { echo "E room"; exit 1; }
+    f=$T/pack; get "$(val file)" "$f" & p=$!; while kill -0 $p 2>/dev/null; do echo "P $(( $(stat -c %s "$f" 2>/dev/null || echo 0) * 80 / $(val size) ))"; sleep 0.3; done
+    wait $p || { echo "E offline"; exit 1; }
+    [ "$(stat -c %s "$f")" = "$(val size)" ] && echo "$(val sha256)  $f" | sha256sum -c --quiet >/dev/null 2>&1 || { echo "E signature"; exit 1; }
+    mkdir -p $U; rm -rf "${U:?}/new"; mkdir $U/new; tar --zstd -xpf "$f" -C $U/new --no-same-owner || { rm -rf "${U:?}/new"; echo "E room"; exit 1; }
+    [ -x $U/new/root/usr/bin/krox-update ] && [ "$(cat $U/new/root/usr/share/krox/version)" = "$V" ] || { rm -rf "${U:?}/new"; echo "E signature"; exit 1; }
+    echo "P 90"; sync
+    old=$(cat $U/current 2>/dev/null); rm -rf "${U:?}/$V"; mv $U/new "$U/$V"
+    # the parts GRUB reads: written beside, then swapped; the kernel before stays in the menu
+    n=$U/$V; for x in kernel:krox/kernel extra.img:krox/extra.img initrd-krox.img:live/initrd-krox.img grub.cfg:boot/grub/grub.cfg; do
+        a=$n/${x%%:*} b=$disk/${x#*:}; [ -f "$a" ] || continue; [ "${x%%:*}" = kernel ] && ! cmp -s "$a" "$b" && cp "$b" "$b.old"
+        cp "$a" "$b.new" && cmp -s "$a" "$b.new" || { echo "E room"; exit 1; }; sync; mv "$b.new" "$b"; done
+    echo "$old" > $U/previous; echo 0 > $U/trial; touch $U/clean; rm -f $U/bad; echo "$V" > $U/current.new; sync; mv $U/current.new $U/current; sync
+    for d in "$U"/[0-9]*; do case ${d##*/} in "$V"|"$old") ;; *) rm -rf "${d:?}" ;; esac; done
+    echo "P 100"; echo "S done" ;;
+back) # to the version before, at the next start
+    [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" back
+    [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; rm -f $U/trial; touch $U/clean; sync ;;
+started) # the desktop stands: this version is good
+    [ -f $U/trial ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
+    rm -f $U/trial; sync ;;
+watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
+    sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && "$0" started
+    while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
+*) echo "usage: krox-update check | install | back" >&2; exit 2 ;;
+esac

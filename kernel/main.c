@@ -69,15 +69,15 @@ void power_reset(void) { for (int i = 0; i < 100000 && inb(0x64) & 2; i++) {} ou
 static bool opt(const char *k, char *out, size_t n) { size_t l = strlen(k); for (const char *p = cmdline; *p;) { while (*p == ' ') p++; if (!strncmp(p, k, l)) { p += l; size_t i = 0; while (*p && *p != ' ' && i + 1 < n) out[i++] = *p++; out[i] = 0; return true; } while (*p && *p != ' ') p++; } return false; }
 void kmain(u32 mb) {
     outb(0x3f9, 0); outb(0x3fb, 0x80); outb(0x3f8, 1); outb(0x3f9, 0); outb(0x3fb, 3); outb(0x3fa, 0xc7); outb(0x3fc, 0x0b); outb(0x3f9, 1);
-    const u8 *img = NULL; u64 len = 0; con_quiet = true;
+    const u8 *img = NULL, *img2 = NULL; u64 len = 0, len2 = 0; con_quiet = true;
     for (u32 *t = P2V((u64)mb + 8); t[0]; t = (u32 *)((u8 *)t + UP(t[1], 8))) {
         if (t[0] == 1) snprintf(cmdline, sizeof cmdline, "%s", (char *)(t + 2));
-        if (t[0] == 3 && !img) { img = P2V((u64)t[2]); len = t[3] - t[2]; }
+        if (t[0] == 3) { if (!img) { img = P2V((u64)t[2]); len = t[3] - t[2]; } else if (!img2) { img2 = P2V((u64)t[2]); len2 = t[3] - t[2]; } }
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init();
-    kprintf("\033[1;31mKrox\033[0m kernel 0.4, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init(); fs_init(img, len); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
+    kprintf("\033[1;31mKrox\033[0m kernel 0.4.1, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
+    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

@@ -153,6 +153,40 @@ static void got_net(gboolean ok, const char *o, gpointer u) {
 /* keyboard */
 static void on_layout(GtkComboBox *c, gpointer u) { (void)u; const char *id = gtk_combo_box_get_active_id(c); if (id) RUN(NULL, NULL, "setxkbmap", "-layout", id); if (id) { char *p = g_build_filename(g_get_home_dir(), ".config/krox/keyboard", NULL); g_file_set_contents(p, id, -1, NULL); g_free(p); } }
 
+/* updates: krox-update does the work, this shows it */
+static GtkWidget *up_h, *up_t, *up_go, *up_back, *up_bar; static int up_do;       /* what the button does: 0 looks, 1 installs, 2 restarts */
+static void up_set(const char *h, const char *t, const char *b, int what) { gtk_label_set_text(GTK_LABEL(up_h), h); gtk_label_set_text(GTK_LABEL(up_t), t); up_do = what; gtk_widget_set_visible(up_go, b != NULL); if (b) gtk_button_set_label(GTK_BUTTON(up_go), T(b)); gtk_widget_set_sensitive(up_go, TRUE); }
+static void got_up(gboolean ok, const char *o, gpointer u) {
+    (void)ok; (void)u; char **l = g_strsplit(o ? o : "", "\n", -1); const char *s = l[0] ? l[0] : "", *notes = ""; for (int i = 1; l[0] && l[i]; i++) if (g_str_has_prefix(l[i], krox_lang ? "tr " : "en ")) notes = l[i] + 3;
+    if (g_str_has_prefix(s, "new ")) { char **f = g_strsplit(s, " ", 3); double kb = f[1] && f[2] ? g_ascii_strtod(f[2], NULL) / 1024 : 0; char *h = g_strdup_printf(T("KroxOS %s is out"), f[1] ? f[1] : ""), *t = g_strdup_printf("%s\n\n%.0f KB", notes, kb); up_set(h, t, "Update", 1); g_free(h); g_free(t); g_strfreev(f); }
+    else if (g_str_has_prefix(s, "ready ")) up_set("The update is installed", "It starts working after a restart.", "Restart", 2);
+    else if (!strcmp(s, "none")) up_set("KroxOS is up to date", "", "Look again", 0);
+    else if (!strcmp(s, "live")) up_set("KroxOS is not installed yet", "Updates need a place to stay. Install KroxOS from the apps menu first.", NULL, 0);
+    else if (!strcmp(s, "own")) up_set("Updates come through the other line", "The Krox kernel cannot save yet. Start KroxOS with the first line of the menu and update there; this kernel is updated along with it.", NULL, 0);
+    else if (!strcmp(s, "offline")) up_set("The update page did not answer", "Check the internet and try again.", "Look again", 0);
+    else up_set("The update was not taken", "It does not carry our signature, so nothing was installed.", "Look again", 0);
+    g_strfreev(l);
+}
+static void up_look(void) { up_set("Looking for updates...", "", NULL, 0); RUN(got_up, NULL, "krox-update", "check"); }
+static void up_line(GObject *o, GAsyncResult *r, gpointer u) {
+    static char err[40]; static gboolean end; char *l = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(o), r, NULL, NULL); (void)u;
+    if (!l) {
+        g_object_unref(o); gtk_widget_hide(up_bar);
+        if (end && !err[0]) up_set("The update is installed", "It starts working after a restart.", "Restart", 2);
+        else up_set("The update was not installed", !strcmp(err, "room") ? "There is no room left on the disk." : !strcmp(err, "signature") ? "It does not carry our signature, so nothing was installed." : !strcmp(err, "base") ? "This one needs a newer disc. Download KroxOS anew; your files stay." : "Check the internet and try again. Nothing was changed.", "Look again", 0);
+        err[0] = 0; end = FALSE; return;
+    }
+    if (l[0] == 'P') gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(up_bar), CLAMP(atoi(l + 2), 0, 100) / 100.); else if (l[0] == 'S') end = TRUE; else if (l[0] == 'E') snprintf(err, sizeof err, "%.38s", l + 2);
+    g_free(l); g_data_input_stream_read_line_async(G_DATA_INPUT_STREAM(o), G_PRIORITY_DEFAULT, NULL, up_line, NULL);
+}
+static void on_up(void) {
+    if (up_do == 0) { up_look(); return; } if (up_do == 2) { RUN(NULL, NULL, "systemctl", "reboot"); return; }
+    const char *a[] = { "krox-update", "install", NULL }; GSubprocess *s = g_subprocess_newv(a, G_SUBPROCESS_FLAGS_STDOUT_PIPE, NULL); if (!s) return;
+    gtk_label_set_text(GTK_LABEL(up_h), "Updating..."); gtk_widget_set_sensitive(up_go, FALSE); gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(up_bar), 0); gtk_widget_show(up_bar);
+    GDataInputStream *in = g_data_input_stream_new(g_subprocess_get_stdout_pipe(s)); g_object_set_data_full(G_OBJECT(in), "s", s, g_object_unref); g_data_input_stream_read_line_async(in, G_PRIORITY_DEFAULT, NULL, up_line, NULL);
+}
+static void on_back_up(void) { if (krox_say(GTK_WINDOW(win), "Go back to the version before?", "Your files stay. It happens at the next start.", "Go back", "Keep") != GTK_RESPONSE_OK) return; RUN(NULL, NULL, "krox-update", "back"); up_set("The version before comes back", "It starts working after a restart.", "Restart", 2); gtk_widget_hide(up_back); }
+
 /* about */
 static gboolean ram(gpointer u) {
     (void)u; char *s = NULL; long t = 0, a = 0; if (!g_file_get_contents("/proc/meminfo", &s, NULL, NULL)) return FALSE;
@@ -163,6 +197,7 @@ static char *field(const char *f, const char *k) { char *s = NULL, *r = NULL; if
 static void row(GtkWidget *g, int y, const char *k, GtkWidget *v) { gtk_grid_attach(GTK_GRID(g), text(k, "muted"), 0, y, 1, 1); gtk_grid_attach(GTK_GRID(g), v, 1, y, 1, 1); }
 
 int main(int argc, char **argv) {
+    char ver[60] = "KroxOS"; { char *v = NULL; if (g_file_get_contents("/usr/share/krox/version", &v, NULL, NULL)) snprintf(ver, sizeof ver, "KroxOS %.40s", g_strstrip(v)); g_free(v); }
     gtk_init(&argc, &argv); if (argc == 3 && !strcmp(argv[1], "--wall")) { krox_theme(); win = gtk_window_new(GTK_WINDOW_TOPLEVEL); char *f = g_canonicalize_filename(argv[2], NULL); save_look(NULL, f, -1); return 0; }
     krox_theme(); win = gtk_window_new(GTK_WINDOW_TOPLEVEL); gtk_window_set_title(GTK_WINDOW(win), "Settings"); gtk_window_set_default_size(GTK_WINDOW(win), 800, 560); gtk_window_set_icon_name(GTK_WINDOW(win), "krox-settings");
     GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *sb = krox_cls(gtk_stack_sidebar_new(), "side"), *b, *w, *g; stack = gtk_stack_new(); gtk_stack_sidebar_set_stack(GTK_STACK_SIDEBAR(sb), GTK_STACK(stack)); gtk_widget_set_size_request(sb, 180, -1);
@@ -177,10 +212,12 @@ int main(int argc, char **argv) {
     gtk_combo_box_set_active(GTK_COMBO_BOX(w), 0); g_signal_connect(w, "changed", G_CALLBACK(on_layout), NULL); gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), text("Switch between the two with Super + Space, or click TR on the bar.", "muted"), FALSE, FALSE, 0);
     g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 8); static const char *ks[][2] = { { "Super", "Apps" }, { "Super + E", "Files" }, { "Super + T", "Terminal" }, { "Super + Up", "Maximize" }, { "Super + Left or Right", "Half the screen" }, { "Super + D", "Show the desktop" }, { "Ctrl + Shift + Esc", "Task manager" }, { "Super + Esc", "Kill a frozen program" }, { "Alt + Tab", "Next window" } };
     for (int i = 0; i < 9; i++) row(g, i, ks[i][0], text(ks[i][1], NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 8);
-    b = page("about", "About"); gtk_box_pack_start(GTK_BOX(b), text("KroxOS 0.4", "huge"), FALSE, FALSE, 0); g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 10); ramv = text("", NULL); row(g, 0, "RAM", ramv);
+    b = page("update", "Updates"); up_h = text("", NULL); up_t = text("", "muted"); up_bar = gtk_progress_bar_new(); up_go = krox_cls(gtk_button_new_with_label("Look again"), "go"); up_back = gtk_button_new_with_label("Go back to the version before");
+    g_signal_connect_swapped(up_go, "clicked", G_CALLBACK(on_up), NULL); g_signal_connect_swapped(up_back, "clicked", G_CALLBACK(on_back_up), NULL); gtk_box_pack_start(GTK_BOX(b), up_h, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), up_t, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), up_bar, FALSE, FALSE, 0); w = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8); gtk_box_pack_start(GTK_BOX(w), up_go, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(w), up_back, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), w, FALSE, FALSE, 6);
+    b = page("about", "About"); gtk_box_pack_start(GTK_BOX(b), text(ver, "huge"), FALSE, FALSE, 0); g = gtk_grid_new(); gtk_grid_set_column_spacing(GTK_GRID(g), 24); gtk_grid_set_row_spacing(GTK_GRID(g), 10); ramv = text("", NULL); row(g, 0, "RAM", ramv);
     char *c = field("/proc/cpuinfo", "model name"), *kv = NULL; row(g, 1, "Processor", text(c, NULL)); if (!g_file_get_contents("/proc/sys/kernel/osrelease", &kv, NULL, NULL)) kv = g_strdup("Unknown"); g_strstrip(kv); struct utsname un; bool own = !uname(&un) && !strcmp(un.sysname, "Krox"); char *kt = own ? g_strdup("Krox, our own") : g_strconcat("Linux ", kv, NULL); row(g, 2, "Kernel", text(kt, NULL)); row(g, 3, "Built on", text("Ubuntu 24.04 packages, Wine", NULL)); gtk_box_pack_start(GTK_BOX(b), g, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(b), text(g_file_test("/run/krox/disk/krox/installed", G_FILE_TEST_EXISTS) ? "KroxOS is installed. Your files stay after a restart." : "KroxOS is running from its disc. What you save is gone after a restart. Install it from the apps menu to keep your files.", "muted"), FALSE, FALSE, 10);
     ram(NULL); g_timeout_add_seconds(2, ram, NULL); ask_modes(); RUN(got_vol, NULL, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@");
-    g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); if (argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1])) gtk_stack_set_visible_child_name(GTK_STACK(stack), argv[1]);
+    g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); gtk_widget_hide(up_bar); gtk_widget_set_visible(up_back, g_file_test("/run/krox/disk/updates/current", G_FILE_TEST_EXISTS)); up_look(); RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); if (argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1])) gtk_stack_set_visible_child_name(GTK_STACK(stack), argv[1]);
     gtk_main(); return 0;
 }

@@ -12,5 +12,6 @@ keep krox-comp &
 systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
 [ -x "$HOME/.krox-start" ] && "$HOME/.krox-start" &
 krox-preload &
+krox-update watch >/dev/null 2>&1 &
 [ -d /run/krox/cd/krox/boot ] && krox-setup --auto &
 wait

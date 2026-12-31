@@ -1,0 +1,2 @@
+tr=Pencereler akıcı oldu, güncelleme servisi geldi, açılış menüsü Türkçe ve 10 saniye bekliyor. Krox çekirdeği de yenilendi.
+en=Smooth windows, the update service, and a start menu that waits ten seconds. The Krox kernel is new too.
