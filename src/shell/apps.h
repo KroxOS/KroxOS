@@ -35,6 +35,10 @@ static void load_dir(const char *dir) {
     }
     if (q) closedir(q);
 }
+/* Native apps: a folder with app.txt in it. Nothing about them is written anywhere else. */
+static void load_krx(const char *dir) {
+    DIR *q = opendir(dir); struct dirent *e; while (q && (e = readdir(q)) && napp < MAXAPP) { if (*e->d_name == '.') continue; char p[700], l[300], id[40] = ""; snprintf(p, sizeof p, "%s/%s/app.txt", dir, e->d_name); FILE *f = fopen(p, "re"); if (!f) continue; App a; memset(&a, 0, sizeof a); while (fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (!strncmp(l, "name=", 5)) snprintf(a.name, sizeof a.name, "%.60s", l + 5); else if (!strncmp(l, "about=", 6)) snprintf(a.hint, sizeof a.hint, "%.90s", l + 6); else if (!strncmp(l, "id=", 3)) snprintf(id, sizeof id, "%s", l + 3); } fclose(f); if (!a.name[0] || strcmp(id, e->d_name) || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(id)) continue; utf8_fix(a.name); utf8_fix(a.hint); snprintf(a.exec, sizeof a.exec, "krox-app run %s", id); snprintf(a.icon, sizeof a.icon, "%.200s/%.40s/icon.svg", dir, id); snprintf(a.file, sizeof a.file, "%s.desktop", id); fold(a.key, a.name, sizeof a.key); bool dup = false; for (int i = 0; i < napp; i++) dup |= !strcmp(apps[i].name, a.name); if (!dup) apps[napp++] = a; } if (q) closedir(q);
+}
 static int by_name(const void *a, const void *b) { return strcmp(((const App *)a)->key, ((const App *)b)->key); }
 static void load_apps(void) {
     const char *h = getenv("HOME"); char p[600]; napp = 0;
@@ -44,5 +48,6 @@ static void load_apps(void) {
              while (q && (e = readdir(q))) if (e->d_name[0] != '.' && e->d_type == DT_DIR) { snprintf(s, sizeof s, "%s/%s", p, e->d_name); load_dir(s); }
              if (q) closedir(q); }
     const char *sys = getenv("KROX_APPS"); load_dir(sys ? sys : "/usr/share/applications");
+    if (h) { snprintf(p, sizeof p, "%s/Apps", h); load_krx(p); } load_krx("/usr/share/krox/apps");
     qsort(apps, (size_t)napp, sizeof *apps, by_name);
 }

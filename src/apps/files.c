@@ -58,7 +58,7 @@ static void count(Part *p) {
     char *t; if (view == V_SEARCH) t = g_strdup_printf(T("%d found, %u names compared in %.1f ms"), nrows, p->seen, p->ms); else if (view != V_FOLDER) t = g_strdup_printf(T("%d files, out of %u in your home folder"), nrows, p->seen); else if (p->err) t = g_strdup(T("This folder cannot be opened")); else t = nrows ? g_strdup_printf(nrows == 1 ? T("%d item%s") : T("%d items%s"), nrows, access(cwd, W_OK) ? T(", read-only") : "") : g_strdup("This folder is empty");
     gtk_label_set_text(GTK_LABEL(foot), t); g_free(t);
 }
-static const char *row_icon(const Row *r) { const char *n = strrchr(r->path, '/') + 1; return r->dir ? "folder-symbolic" : ext(n, EXE) ? "application-x-executable-symbolic" : ext(n, PIC) ? "image-x-generic-symbolic" : ext(n, ZIP) ? "package-x-generic-symbolic" : "text-x-generic-symbolic"; }
+static const char *row_icon(const Row *r) { const char *n = strrchr(r->path, '/') + 1; return r->dir ? "folder-symbolic" : ext(n, EXE) ? "application-x-executable-symbolic" : ext(n, PIC) ? "image-x-generic-symbolic" : ext(n, " zip krx ") ? "package-x-generic-symbolic" : "text-x-generic-symbolic"; }
 /* Lets the view look at the array anew. All rows have the same height, so this is quick, and it stays where it was scrolled to. */
 static gboolean back_to(gpointer v) { gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tree)), *(double *)v); g_free(v); return FALSE; }
 static double was_at; static void let_go(void) { was_at = gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(tree))); gtk_tree_view_set_model(GTK_TREE_VIEW(tree), NULL); }      /* before the array changes */
@@ -143,6 +143,7 @@ static void open_path(const char *p) {
     if (g_file_test(p, G_FILE_TEST_IS_DIR)) { go(p, TRUE); return; }
     if (access(p, R_OK)) { say("This file cannot be read", "It belongs to the system, or it was removed."); return; }
     if (ext(p, EXE)) { const char *a[] = { "krox-run", p, NULL }; start(a); return; }
+    if (ext(p, " krx ")) { char *q = g_shell_quote(p), *c = g_strdup_printf("krox-app install %s", q); const char *a[] = { "krox-term", "--keep", "-e", c, NULL }; start(a); g_free(q); g_free(c); return; }
     if (ext(p, ZIP)) { unzip(p); return; }
     if (ext(p, PIC)) { picture(p); return; }
     char *ct = g_content_type_guess(p, NULL, 0, NULL); gboolean text = ext(p, TXT) || g_content_type_is_a(ct, "text/plain");

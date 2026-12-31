@@ -34,7 +34,7 @@ static inline BoxInfo box_info(int pid) {
     long q, per; snprintf(p, sizeof p, "%s/cpu.max", d); if (box_get(p, b, sizeof b) > 0 && sscanf(b, "%ld %ld", &q, &per) == 2 && per) i.cpu = (int)((q * 100 / per + sysconf(_SC_NPROCESSORS_ONLN) / 2) / sysconf(_SC_NPROCESSORS_ONLN)); return i;
 }
 /* Small helpers of the desktop are no apps. */
-static inline bool box_helper(const char *n) { static const char *h[] = { "krox-box", "krox-snap", "krox-guard", "krox-do", "krox-say" }; for (int i = 0; i < 5; i++) if (!strcmp(n, h[i])) return true; return false; }
+static inline bool box_helper(const char *n) { static const char *h[] = { "krox-box", "krox-snap", "krox-guard", "krox-do", "krox-say", "krox-app" }; for (int i = 0; i < 6; i++) if (!strcmp(n, h[i])) return true; return false; }
 /* Called in a new child, before exec: the app gets a cgroup of its own, so that all it ever uses is counted there. Our kernel
    does not need it, and where the session has none nothing happens. What starts inside a limited app stays in it. */
 static inline void box_group(void) {
