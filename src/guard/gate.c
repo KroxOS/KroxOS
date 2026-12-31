@@ -2,7 +2,7 @@
    Files: the kernel asks here before it opens anything under /home (fanotify); who asks is known by its cgroup.
    Network: a small program in the kernel (cgroup BPF) looks the cgroup up in a table and lets the call through or not; both are told
    to the guard. Loopback is free. The table starts empty: a group of the session that nobody has named gets nothing but loopback.
-     in:   app PID NAME NET rule...   |   set CGID NET rule...     (fields by tabs, a rule is 0/1 and the beginning of a path)
+     in:   app PID NAME NET rule...   |   old CGID NAME NET rule...   |   set CGID NET rule...     (fields by tabs, a rule is 0/1 and the beginning of a path)
      out:  ok PID CGID | no PID | files PID CGID PATH | net PID CGID ADDRESS | call PID CGID ADDRESS */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -73,8 +73,9 @@ static void files_start(void) {
     if (fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_MOUNT, FAN_OPEN_PERM | FAN_ONDIR, AT_FDCWD, "/home")) { perror("krox-gate: mark"); close(fan); fan = -1; }
 }
 /* Nothing here may open a file under /home: the kernel would ask this program, which is busy asking. */
+static struct { int pid; unsigned long long cg; double at; } seen[64];
 static bool may(int pid, int fd) {
-    static struct { int pid; unsigned long long cg; double at; } seen[64]; struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double t = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9; int s = pid & 63; if (pid == getpid()) return true;
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); double t = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9; int s = pid & 63; if (pid == getpid()) return true;
     if (seen[s].pid != pid || t - seen[s].at > .5) { char d[1100]; seen[s].pid = pid; seen[s].at = t; seen[s].cg = box_dir(pid, d, sizeof d) && box_is_app(d) ? cg_id(d) : 0; } if (!seen[s].cg) return true; App *a = app_of(seen[s].cg); if (!a) return true;
     char l[64], p[4096]; snprintf(l, sizeof l, "/proc/self/fd/%d", fd); ssize_t n = readlink(l, p, sizeof p - 1); if (n <= 0) return true; p[n] = 0; if (rule_for(a->r, a->n, p)) return true; for (char *c = p; *c; c++) if (*c == '\n' || *c == '\t') *c = '?'; printf("files\t%d\t%llu\t%.900s\n", pid, a->cg, p); return false;
 }
@@ -87,7 +88,9 @@ static void rules(App *a, char *s) { a->n = 0; for (char *t = strtok(s, "\t"); t
 static void order(char *l) {
     char *f[4] = { l, "", "", "" }, *s = l; for (int i = 1; i < 4; i++) { s = strchr(s, '\t'); if (!s) break; *s++ = 0; f[i] = s; }
     if (!strcmp(f[0], "app")) { char d[1100], *q = strchr(f[3], '\t'); int pid = atoi(f[1]); if (q) *q++ = 0; if (!box_dir(pid, d, sizeof d) || !box_is_app(d) || app_of(cg_id(d))) { printf("no\t%d\n", pid); return; }
-        if (napp == MAXAPP) { union bpf_attr x; memset(&x, 0, sizeof x); x.map_fd = (unsigned)map_; x.key = (unsigned long)&apps[0].cg; bpf_(BPF_MAP_DELETE_ELEM, &x); memmove(apps, apps + 1, sizeof *apps * (size_t)--napp); } App *a = &apps[napp++]; memset(a, 0, sizeof *a); a->cg = cg_id(d); snprintf(a->name, sizeof a->name, "%s", f[2]); if (q) rules(a, q); table(a->cg, (unsigned)atoi(f[3])); setxattr(d, "user.krox.app", a->name, strlen(a->name), 0); printf("ok\t%d\t%llu\n", pid, a->cg); }
+        if (napp == MAXAPP) { union bpf_attr x; memset(&x, 0, sizeof x); x.map_fd = (unsigned)map_; x.key = (unsigned long)&apps[0].cg; bpf_(BPF_MAP_DELETE_ELEM, &x); memmove(apps, apps + 1, sizeof *apps * (size_t)--napp); } App *a = &apps[napp++]; memset(a, 0, sizeof *a); a->cg = cg_id(d); snprintf(a->name, sizeof a->name, "%s", f[2]); if (q) rules(a, q); table(a->cg, (unsigned)atoi(f[3])); seen[pid & 63].pid = 0;      /* it was seen outside of its group a moment ago */
+        setxattr(d, "user.krox.app", a->name, strlen(a->name), 0); printf("ok\t%d\t%llu\n", pid, a->cg); }
+    else if (!strcmp(f[0], "old")) { unsigned long long id = strtoull(f[1], NULL, 10); char *q = strchr(f[3], '\t'); if (q) *q++ = 0; if (!id || app_of(id) || napp == MAXAPP) return; App *a = &apps[napp++]; memset(a, 0, sizeof *a); a->cg = id; snprintf(a->name, sizeof a->name, "%s", f[2]); if (q) rules(a, q); table(id, (unsigned)atoi(f[3])); }      /* from before this gate was started */
     else if (!strcmp(f[0], "set")) { App *a = app_of(strtoull(f[1], NULL, 10)); if (!a) return; table(a->cg, (unsigned)atoi(f[2])); rules(a, f[3]); }
 }
 int main(int argc, char **argv) {
