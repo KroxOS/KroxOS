@@ -15,8 +15,9 @@ for i in range(400):
     crashed += subprocess.run([B + 'krox-run', '--check', X + 'fuzz.exe'], capture_output=True).returncode != 0
 ok('400 scrambled files crash nothing', crashed == 0)
 # a pretend Wine, to see what is asked of it and what the person is told
-F = T + '/bin'; os.mkdir(F); open(F + '/wine', 'w').write('#!/bin/sh\npwd > $T/pwd; for a; do printf "%s\\n" "$a"; done > $T/args; echo "$WINEDLLOVERRIDES" > $T/ov\n[ -f $T/miss ] && echo "0024:err:module:import_dll Library FOO.dll (which is needed by L\\"x\\") not found" >&2 && exit 53\n[ -f $T/bad ] && exit 5; sleep 1; exit 0\n'); os.chmod(F + '/wine', 0o755)
+F = T + '/bin'; os.mkdir(F); open(F + '/wine', 'w').write('#!/bin/sh\npwd > $T/pwd; for a; do printf "%s\\n" "$a"; done > $T/args; echo "$WINEDLLOVERRIDES" > $T/ov\n[ -f $T/miss ] && echo "0024:err:module:import_dll Library FOO.dll (which is needed by L\\"x\\") not found" >&2 && exit 53\n[ -f $T/slow ] && rm $T/slow && echo "0110:err:winediag:nodrv_CreateWindow The explorer process failed to start." >&2 && exit 255\n[ -f $T/bad ] && exit 5; sleep 1; exit 0\n'); os.chmod(F + '/wine', 0o755)
 screen(72); os.environ.update(T=T, PATH=F + ':' + os.environ['PATH'], KROX_DXVK='0'); start([B + 'krox-wm']); time.sleep(.5)
+open(T + '/slow', 'w').close(); p = subprocess.run([B + 'krox-run', X + 'g64.exe'], stdin=subprocess.DEVNULL); ok('a slow first start is tried again by itself', p.returncode == 0 and not os.path.exists(T + '/slow'))
 p = subprocess.run([B + 'krox-run', X + 'g64.exe', 'a b', 'ş'], stdin=subprocess.DEVNULL); ok('spaces and Turkish letters reach the program', open(T + '/args').read().split('\n')[:3] == ['Z:' + (X + 'g64.exe').replace('/', chr(92)), 'a b', 'ş'] and open(T + '/pwd').read().strip() == X[:-1] and p.returncode == 0)
 ok('no Vulkan means built-in DirectX', 'd3d11,dxgi,d3d12,d3d12core=b' in open(T + '/ov').read())
 def told(f, png, *words):

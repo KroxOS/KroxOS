@@ -22,7 +22,7 @@ chown -R 0:0 "$L"; chown -R 1000:1000 "$L/home/krox"; chmod 750 "$L/home/krox"; 
 git -C "$top" describe --always --dirty > "$L/etc/krox-build" 2>/dev/null || true
 mksquashfs "$L" "$I/live/krox.squashfs" -noappend -quiet -no-progress -comp zstd
 sed "s/noresume/noresume ${EXTRA_OPTS:-}/; s|/krox/kernel$|/krox/kernel ${KROX_OPTS:-}|" "$here/grub.cfg" > "$I/boot/grub/grub.cfg"; cp "$here/boot.png" "$I/boot/grub/"
-grub-mkfont -s 22 -o "$I/boot/grub/fonts/krox.pf2" "$here/../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"
+cp -r "$here/theme" "$I/boot/grub/theme"; for s in 18 26; do grub-mkfont -s $s -o "$I/boot/grub/fonts/krox$s.pf2" "$here/../assets/fonts/BarlowSemiCondensed-SemiBold.ttf"; done
 cp /usr/share/grub/unicode.pf2 "$I/boot/grub/fonts/"
 cp /usr/lib/grub/i386-pc/*.{mod,lst} "$I/boot/grub/i386-pc/"
 grub-mkimage -O i386-pc-eltorito -p /boot/grub -o "$I/boot/grub/i386-pc/eltorito.img" biosdisk iso9660 part_gpt part_msdos search

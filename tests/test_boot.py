@@ -13,7 +13,7 @@ for name, kw in (('BIOS disc', {}), ('UEFI Secure Boot stick', dict(uefi=True, u
         if 'krox-bar' in v.sh('pgrep -a krox-bar'): break
         time.sleep(3)
     time.sleep(60); v.shot(f'/tmp/boot-{t}.png')
-    used = int(v.sh("free -m | awk '/Mem/{print \"used=\" $2-$7}'").split('used=')[1].split()[0]); ok(f'{name}: {used} MB used, under 600', used < 600)
+    used = int(re.findall(r'used=(\d+)', v.sh("echo used=$(free -m | awk '/Mem/{print $2-$7}')"))[-1]); ok(f'{name}: {used} MB used, under 600', used < 600)
     if kw: ok(f'{name}: Secure Boot is on', 'SB=1' in v.sh("sudo dmesg | grep -qi 'secure boot enabled' && echo SB=1"))
     ok(f'{name}: internal disk is locked', 'RO=1' in v.sh('echo RO=$(cat /sys/block/vda/ro)')); v.sh('sudo dd if=/dev/zero of=/dev/vda bs=1M count=1 conv=fsync; sudo dd if=/dev/zero of=/dev/vda1 bs=1M count=1 conv=fsync')
     ok(f'{name}: nothing failed', 'F=0' in v.sh('echo F=$(systemctl --failed --no-legend | wc -l)')); print(v.sh('systemctl --failed --no-pager --no-legend'))

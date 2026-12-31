@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
     pid_t tp = 0;     /* say so at once, the rest takes a moment */
     if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { execlp("krox-run", "krox-run", "--toast", shown, (char *)NULL); _exit(0); } }
     bool vk = good_vulkan();
-    const char *user = g_getenv("WINEDLLOVERRIDES");
+    char *user = g_strdup(g_getenv("WINEDLLOVERRIDES"));
     char *ov = g_strdup_printf("%s%sd3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=%s;winemenubuilder.exe=b", user ? user : "", user ? ";" : "", vk ? "n,b" : "b");
     g_setenv("WINEDLLOVERRIDES", ov, TRUE); g_setenv("WINEDEBUG", "fixme-all", FALSE); g_setenv("DXVK_LOG_LEVEL", "none", FALSE); g_setenv("DXVK_LOG_PATH", "none", FALSE);
     if (chdir(dir)) {}
@@ -139,6 +139,11 @@ int main(int argc, char **argv) {
     if (tp) { kill(tp, SIGTERM); waitpid(tp, NULL, 0); }
     double took = now() - t0; int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
     if (code == 0 || pe.console) return code;
+    if (strstr(log->str, "explorer process failed to start")) { /* Wine gives its helper ten seconds; the first start from a slow stick can take longer. The second is quick. */
+        const char *tries = g_getenv("KROX_TRY"); int n = tries ? atoi(tries) : 0;
+        if (n < 3) { char t[12]; snprintf(t, sizeof t, "%d", n + 1); g_setenv("KROX_TRY", t, TRUE); if (user) g_setenv("WINEDLLOVERRIDES", user, TRUE); else g_unsetenv("WINEDLLOVERRIDES"); argv[1] = path; execvp("krox-run", argv); }
+        explain(g_strdup_printf("%s did not start", shown), "The computer or the stick was too slow this time. Try once more."); return code;
+    }
     char *head = g_strdup_printf("%s did not start", shown), *text = NULL, *miss = strstr(log->str, "err:module:import_dll Library ");
     if (strstr(log->str, "KROX-NOWINE")) text = g_strdup("The part of the system that runs Windows programs is missing.");
     else if (miss) { miss += strlen("err:module:import_dll Library "); size_t l = strcspn(miss, " \n"); text = g_strdup_printf("It needs %.*s, which is not on this system. If the program came as a .zip, extract all of it first. Otherwise install what the maker lists under requirements, often \"Visual C++ Redistributable\".", (int)l, miss); }

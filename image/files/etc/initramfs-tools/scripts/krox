@@ -7,10 +7,18 @@ krox_pack() { # FILE FOLDER : reads on all processors where the kernel can
 	mkdir -p "$2"; l=$(losetup -f); losetup -r "$l" "$1" || return 1
 	mount -t squashfs -o ro,noatime,threads=multi "$l" "$2" 2>/dev/null || mount -t squashfs -o ro,noatime "$l" "$2"
 }
+krox_find() { # sticks have a name link; discs are looked at one by one
+	for dev in /dev/disk/by-label/KROXOS /dev/sr0 /dev/sr1 /dev/sr2; do
+		[ -b "$dev" ] && mount -t iso9660 -o ro,noatime "$dev" /run/krox/cd 2>/dev/null || continue
+		[ -f /run/krox/cd/live/filesystem.squashfs ] && return 0
+		umount /run/krox/cd
+	done
+	return 1
+}
 mountroot() {
 	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
-	dev=/dev/disk/by-label/KROXOS; n=0; mkdir -p /run/krox/cd /run/krox/ram
-	until [ -b "$dev" ] && mount -t iso9660 -o ro,noatime "$dev" /run/krox/cd 2>/dev/null; do
+	n=0; mkdir -p /run/krox/cd /run/krox/ram
+	until krox_find; do
 		n=$((n + 1)); [ $n -gt 600 ] && panic "The KroxOS stick or disc was not found. Try another USB port."
 		sleep 0.1
 	done

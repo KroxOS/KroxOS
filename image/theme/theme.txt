@@ -1,0 +1,29 @@
+title-text: ""
+desktop-image: "/boot/grub/boot.png"
+desktop-color: "#0c0a0b"
+terminal-left: "8%"
+terminal-top: "8%"
+terminal-width: "84%"
+terminal-height: "84%"
++ boot_menu {
+  left = 9%
+  top = 16%
+  width = 62%
+  height = 46%
+  item_font = "Barlow Semi Condensed Regular 26"
+  item_color = "#cfc8c9"
+  selected_item_color = "#ffffff"
+  selected_item_pixmap_style = "sel_*.png"
+  item_height = 48
+  item_padding = 18
+  item_spacing = 6
+  scrollbar = false
+}
++ label {
+  left = 9%
+  top = 91%
+  width = 70%
+  text = "Arrow keys choose, Enter starts"
+  font = "Barlow Semi Condensed Regular 18"
+  color = "#a39b9d"
+}
