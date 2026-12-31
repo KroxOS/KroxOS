@@ -13,7 +13,8 @@ one() { head -1 "$X/time/$1/$2" 2>/dev/null; }
 valid() { [[ ${1:-} =~ ^[0-9]+$ ]] && [ -d "$X/time/$1/sys" ]; }
 case "${1:-}" in
 list) for i in $(ids); do a=; [ -f "$X/time/$i/undo" ] && a=" (geri alınan)"; printf '%s\t%s%s  %s  %s\n' "$i" "$(one "$i" name)" "$a" "$(one "$i" when)" "$(one "$i" size)"; done; exit 0 ;;
-raw) low=$(head -1 "$X/data/sys.low" 2>/dev/null); for i in $(ids); do printf '%s\t%s\t%s\t%s\t%s\t%s%s%s%s\n' "$i" "$(one "$i" name)" "$(one "$i" when)" "$(one "$i" size)" "$(one "$i" version)" "$([ -f "$X/time/$i/auto" ] && echo a)" "$([ -f "$X/time/$i/undo" ] && echo u)" "$([ -f "$X/time/$i/ok" ] && echo k)" "$([ "$i" = "$low" ] && echo g)"; done; exit 0 ;;
+raw) g() { L=; [ -f "$1" ] && read -r L < "$1"; }; g "$X/data/sys.low"; low=$L       # for the task manager: no program is started for each line
+    for i in $(ids); do d=$X/time/$i; g "$d/name"; n=$L; g "$d/when"; w=$L; g "$d/size"; z=$L; g "$d/version"; v=$L; f=; [ -f "$d/auto" ] && f+=a; [ -f "$d/undo" ] && f+=u; [ -f "$d/ok" ] && f+=k; [ "$i" = "$low" ] && f+=g; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$i" "$n" "$w" "$z" "$v" "$f"; done; exit 0 ;;
 say) r=$(cat $R 2>/dev/null); case $r in "S created "*) say "Anlık görüntü alındı" "${r#S created }" ;; "E room") say "Anlık görüntü alınamadı" "Diskte yeterli yer yok" ;; E*) say "Olmadı" "${r#E }" ;; esac; exit 0 ;;
 esac
 [ "$(id -u)" = 0 ] || exec sudo -n --preserve-env=DISPLAY "$(readlink -f "$0")" "$@"
