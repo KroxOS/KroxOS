@@ -28,7 +28,7 @@ if len(sys.argv) > 1:
     s = socket.socket(socket.AF_UNIX); s.connect(os.environ['SOCK']); s.sendall(b'hi'); ok(s.recv(5) == b'hi', 'in: real sockets are reached'); u = socket.socket(socket.AF_UNIX); u.bind(H + '/own.sock'); ok(True, 'in: makes sockets')
     b = bytes(1 << 20)
     with open(H + '/huge', 'wb') as f: [f.write(b) for i in range(30)]
-    i = {k: v for k, v in (l.split() for l in open('/proc/self/krox'))}; ok(i['ghost'] == '1' and int(i['memory_bytes']) > 30 << 20, 'in: what it writes counts as its memory', int(i['memory_bytes']) >> 20)
+    i = {k: v for k, v in (l.split() for l in open('/proc/self/krox') if len(l.split()) == 2)}; ok(i['ghost'] == '1' and int(i['memory_bytes']) > 30 << 20, 'in: what it writes counts as its memory', int(i['memory_bytes']) >> 20)
     for n in range(300): os.makedirs(H + f'/m/{n % 7}/{n}', exist_ok=True); put(H + f'/m/{n % 7}/{n}/f', str(n))
     print('in: bad', bad); sys.exit(bad)
 put(H + '/a/x', 'one'); put(H + '/a/y', 'why'); put(H + '/a/b/deep', 'deep'); open(H + '/big', 'wb').write(b'q' * 20000)

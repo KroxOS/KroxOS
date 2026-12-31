@@ -3,7 +3,7 @@ import ctypes, errno, mmap, os, select, signal, socket, sys, threading, time
 libc = ctypes.CDLL(None, use_errno=True); bad = 0
 def ok(c, w, x=''):
     global bad; bad += not c; print('PASS' if c else 'FAIL', w, x, flush=True)
-def info(p): return {k: int(v) for k, v in (l.split() for l in open(f'/proc/{p}/krox'))}
+def info(p): return {k: int(v) for k, v in (l.split() for l in open(f'/proc/{p}/krox') if len(l.split()) == 2 and l.split()[1].isdigit())}
 def put(p, t):
     try:
         f = os.open(f'/proc/{p}/krox', os.O_WRONLY)

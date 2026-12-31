@@ -125,13 +125,13 @@ static void finish(W *w) {
     if (k == K_OUT && !w->mapped) { drop_pix(w); if (w->dead) { unlink_w(w); free(w); } }
 }
 static void add_win(Window id, bool quiet) {
-    XWindowAttributes a; if (id == overlay || id == owner || find(id) || !XGetWindowAttributes(d, id, &a)) return;
+    XWindowAttributes a; if (id == overlay || find(id) || !XGetWindowAttributes(d, id, &a)) return;
     W *w = calloc(1, sizeof *w); if (!w) return;
     *w = (W){ .id = id, .x = a.x, .y = a.y, .w = a.width, .h = a.height, .bw = a.border_width, .popup = a.override_redirect, .input_only = a.class == InputOnly, .vis = a.visual, .argb = a.depth == 32 };
     XRectangle *q; int n, o; if ((q = XShapeGetRectangles(d, id, ShapeBounding, &n, &o))) { w->shaped = n != 1; XFree(q); }
     w->below = top; top = w; XSelectInput(d, id, PropertyChangeMask); XShapeSelectInput(d, id, ShapeNotifyMask);
     if (!w->input_only) w->dam = XDamageCreate(d, id, XDamageReportNonEmpty);
-    if (a.map_state == IsViewable) on_map(w, quiet);
+    if (a.map_state == IsViewable && id != owner) on_map(w, quiet);      /* our own one is never drawn, but others may stand right over it */
 }
 static void restack(W *w, Window above) { /* directly over this sibling; None is the bottom */
     if (above) { W *q = top; while (q && (q->id != above || q->dead)) q = q->below; if (!q) { if (top != w) { unlink_w(w); w->below = top; top = w; add(box(w)); } return; } }      /* over the screen of our own: the very top */
