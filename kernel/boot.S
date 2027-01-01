@@ -134,6 +134,10 @@ ret_user:
     iretq
 
 /* ---- system calls ---- */
+.globl sys_entry32
+sys_entry32:                       /* syscall from 32-bit code (AMD): no such call; straight back, no stack touched */
+    movl $-38, %eax
+    sysretl
 .globl sys_entry
 sys_entry:
     swapgs

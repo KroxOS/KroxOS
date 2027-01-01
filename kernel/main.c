@@ -1,7 +1,7 @@
 /* Start-up, traps, clock. */
 #include "k.h"
 char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
-extern u64 vectors[256]; void load_segs(void); void sys_entry(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
+extern u64 vectors[256]; void load_segs(void); void sys_entry(void), sys_entry32(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
 u64 percpu[4];                                              /* 0: kernel stack, 1: user stack */
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
 static struct __attribute__((packed)) { u32 z; u64 rsp0, rsp1, rsp2, z1, ist[7], z2; u16 z3, io; } tss;
@@ -88,7 +88,7 @@ static void traps_init(void) {
     for (int n = 0; n < 256; n++) { u64 v = vectors[n]; idt[n].lo = (u16)v; idt[n].sel = 8; idt[n].ist = n == 8 || n == 2 ? 1 : 0; idt[n].type = n == 3 || n == 4 || n == 0x80 ? 0xee : 0x8e; idt[n].mid = (u16)(v >> 16); idt[n].hi = (u32)(v >> 32); }
     __asm__ volatile("lidt %0" : : "m"(i));
     outb(0x20, 0x11); outb(0xa0, 0x11); outb(0x21, 32); outb(0xa1, 40); outb(0x21, 4); outb(0xa1, 2); outb(0x21, 1); outb(0xa1, 1); outb(0x21, 0xe8); outb(0xa1, 0xef);   /* timer, keyboard, serial, mouse */
-    wrmsr(0xc0000081, 0x23ul << 48 | 8ul << 32); wrmsr(0xc0000082, (u64)sys_entry); wrmsr(0xc0000084, 0x47700); wrmsr(0xc0000101, 0); wrmsr(0xc0000102, (u64)percpu); wrmsr(0xc0000101, (u64)percpu);
+    wrmsr(0xc0000081, 0x23ul << 48 | 8ul << 32); wrmsr(0xc0000082, (u64)sys_entry); wrmsr(0xc0000083, (u64)sys_entry32); wrmsr(0x174, 0); /* 32-bit code: one door that says no, and one that is shut */ wrmsr(0xc0000084, 0x47700); wrmsr(0xc0000101, 0); wrmsr(0xc0000102, (u64)percpu); wrmsr(0xc0000101, (u64)percpu);
 }
 void set_kstack(u64 top) { tss.rsp0 = top; percpu[0] = top; }
 void power_off(void) { outw(0x604, 0x2000); outw(0xb004, 0x2000); outw(0x4004, 0x3400); con_quiet = false; kprintf("\nIt is now safe to turn off the computer.\n"); for (;;) __asm__ volatile("cli; hlt"); }
