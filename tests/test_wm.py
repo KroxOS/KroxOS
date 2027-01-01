@@ -51,6 +51,12 @@ ok('window dying in mid drag does no harm', wm.poll() is None and dw not in lst(
 ka = geo(a); os.kill(wm.pid, signal.SIGKILL); time.sleep(.4); wm = start([B + 'krox-wm']); ok('a killed manager loses no window', until(lambda: a in lst() and b in lst())); time.sleep(.4); ok('and puts it back where it was', all(abs(x - y) < 2 for x, y in zip(geo(a), ka)))
 os.kill(bar.pid, signal.SIGKILL); time.sleep(.3); bar = start([B + 'krox-bar']); time.sleep(.7)
 sh('xdotool key super'); time.sleep(.6); shot('/tmp/wm-menu.png'); sh('xdotool key Escape'); time.sleep(.2)
+# what a Windows installer leaves behind: every \ written four times, in a folder inside a folder
+W = '/tmp/kh/.local/share/applications/wine/Programs/Firma/Zorlu'; os.makedirs(W, exist_ok=True); got = '/tmp/kh/got'; os.path.exists(got) and os.unlink(got)
+open('/tmp/kh/yaz', 'w').write('#!/bin/sh\nfor a; do echo "$a"; done > /tmp/kh/got\n'); os.chmod('/tmp/kh/yaz', 0o755)
+open(W + '/Zorlu Deneme.desktop', 'w').write('[Desktop Entry]\nName=Zorlu Deneme\nExec=env WINEPREFIX="/home/krox/.wine" /tmp/kh/yaz C:\\\\\\\\ProgramData\\\\\\\\Start\\\\ Menu\\\\\\\\Zorlu\\\\ Deneme.lnk\nType=Application\n')
+sh('xdotool key alt+space'); time.sleep(.6); sh('xdotool type --delay 30 zorlu'); time.sleep(.5); shot('/tmp/wm-zorlu.png'); sh('xdotool key Return')
+ok('the shortcut of an installed Windows program opens it', until(lambda: os.path.exists(got) and open(got).read() == 'C:\\ProgramData\\Start Menu\\Zorlu Deneme.lnk\n')); os.path.exists(got) and print(open(got).read())
 for i in range(25): start(C + [f'W{i}'])
 ok('25 more windows', until(lambda: len(lst()) >= 28)); shot('/tmp/wm-many.png')
 ok('manager and bar alive', wm.poll() is None and bar.poll() is None)
