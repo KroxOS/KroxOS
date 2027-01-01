@@ -44,6 +44,6 @@ void smp_init(int most) {
     /* every processor has a clock of its own; only when they agree can a thread move from one to another */
     u64 off_ = 0; for (int i = 1; i < ncpu; i++) { Cpu *c = &cpus[i]; u64 best = ~0ul, d = 0; for (int k = 0; k < 50; k++) { u64 a = rdtsc(); __atomic_store_n(&c->on, 2, __ATOMIC_SEQ_CST); while (c->on == 2) __asm__ volatile("pause"); u64 b = rdtsc(), m = c->last; if (b - a < best) { best = b - a; d = m < a ? a - m : m > b ? m - b : 0; } } off_ = MAX(off_, d); }
     memcpy(P2V(0x8000), was, 4096); pml4[0] = 0; u64 x; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(x) : : "memory"); if (off_ > tsc_khz / 100) { kprintf("The clocks of the processors differ by %lu us; one processor works\n", off_ * 1000 / tsc_khz); for (int i = 1; i < ncpu; i++) { ipi(cpus[i].apic, 0xc500); nap(200); ipi(cpus[i].apic, 0x8500); } ncpu = 1; }
-    if (ncpu > 1) { cpus[0].held = 1; cpus[0].on = 1; __atomic_store_n(&smp, true, __ATOMIC_SEQ_CST); kprintf("%d processors\n", ncpu); }
+    if (ncpu > 1) { extern void idle_place(void); idle_place(); cpus[0].held = 1; cpus[0].on = 1; __atomic_store_n(&smp, true, __ATOMIC_SEQ_CST); kprintf("%d processors\n", ncpu); }
 }
 void cpu_up(u32 i); void ap_main(u32 i); void ap_main(u32 i) { cpu_up(i); Cpu *c = &cpus[i]; c->on = 1; while (!smp) { if (c->on == 2) { c->last = rdtsc(); __atomic_store_n(&c->on, 1, __ATOMIC_SEQ_CST); } __asm__ volatile("pause"); } c->last = 0; klock(); idle_loop(); }

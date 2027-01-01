@@ -70,6 +70,9 @@ void schedule(void) {
    caller holds references to everything it goes on with. */
 void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); kshare(); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); }
 void yield(void) { kshare(); gave_way = true; schedule(); }      /* behind everybody who works: the one it waits for may be among them */
+static void idle_first(void) { reap_corpse(); idle_loop(); }
+/* The first processor reads the first program from the disk before it ever had nothing to do: a place to wait has to be there already. */
+void idle_place(void); void idle_place(void) { u64 *k = (u64 *)((u8 *)P2V(pcontig(4)) + 4 * PG); *--k = 0; *--k = (u64)idle_first; for (int i = 0; i < 6; i++) *--k = 0; idle_ksp = (u64)k; }
 void idle_loop(void) { do schedule(); while (smp); panic("the first thread came back"); }
 static void sleep_queue(u64 at) { cur->wake_at = at; List *i = timed.p; while (i != &timed && OF(i, Thread, tq)->wake_at > at) i = i->p; ladd(i, &cur->tq); cur->timed = true; arm_ = true; }
 /* Sleeps until woken. 0 woken, -EINTR a signal came, -ETIMEDOUT. deadline 0: none. */
@@ -127,7 +130,7 @@ void start_init(Thread *t, const char *path) {
     Proc *p = t->p; p->fd = kzalloc(sizeof(Fdt)); p->fd->ref = 1; p->fs = kzalloc(sizeof(Fs)); p->fs->ref = 1; p->fs->cwd = node_get(root); p->fs->root = node_get(root); p->fs->umask = 022; p->sh = kzalloc(sizeof(Sighand)); p->sh->ref = 1;
     ready(t); Regs *r = t->regs; memset(r, 0, sizeof *r); cur = t; File *f; if (file_open(-100, "/dev/console", O_RDWR | O_NOCTTY, 0, &f) == 0) { fd_add(f, false, 0); fd_add(file_get(f), false, 0); fd_add(file_get(f), false, 0); }
     char *av[] = { (char *)path, NULL }, *ev[] = { "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=linux", NULL }; i64 e = do_exec(path, av, ev, r); if (e) panic("The first program %s did not start (%ld)", path, -e);
-    fpu_load(t); t->fs = 0; cur = NULL; t->state = T_RUN; enqueue(t, true);
+    ready(t);      /* it may have waited for the disk here, on the stack of the start */ fpu_load(t); t->fs = 0; cur = NULL; t->state = T_RUN; enqueue(t, true);
 }
 i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if ((fl & 0x10000 && !(fl & 0x800)) || (fl & 0x800 && !(fl & 0x100))) return -EINVAL;
