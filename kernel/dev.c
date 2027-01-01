@@ -160,7 +160,7 @@ static const Ops fb_ops = { .read = fb_rd, .write = fb_wr, .ioctl = fb_ioctl, .m
 typedef struct { i64 s, us; u16 type, code; i32 val; } Ev; typedef struct { Ev q[256]; u32 r, w; List l; bool mono; int which; } Cli;
 typedef struct { const char *name; List cl; Wq wq; u8 key[96]; bool abs; u16 id[4]; } Idev; static Idev idev[2]; bool kbd_off;
 static void ev(int d, u16 t, u16 c, i32 v) {
-    u64 n = now_ns(); EACH(i, &idev[d].cl) { Cli *k = OF(i, Cli, l); u64 x = k->mono ? n : boot_real + n; u32 nx = (k->w + 1) % 256; if (nx == k->r) continue; k->q[k->w] = (Ev){ (i64)(x / SEC), (i64)(x % SEC / 1000), t, c, v }; k->w = nx; } if (t == 1) { if (v) idev[d].key[c / 8] |= (u8)(1 << c % 8); else idev[d].key[c / 8] &= (u8)~(1 << c % 8); } if (t == 0) wq_wake(&idev[d].wq); }
+    if (!idev[d].cl.n) return; u64 n = now_ns(); EACH(i, &idev[d].cl) { Cli *k = OF(i, Cli, l); u64 x = k->mono ? n : boot_real + n; u32 nx = (k->w + 1) % 256; if (nx == k->r) continue; k->q[k->w] = (Ev){ (i64)(x / SEC), (i64)(x % SEC / 1000), t, c, v }; k->w = nx; } if (t == 1) { if (v) idev[d].key[c / 8] |= (u8)(1 << c % 8); else idev[d].key[c / 8] &= (u8)~(1 << c % 8); } if (t == 0) wq_wake(&idev[d].wq); }
 static i64 in_open(File *f) { Cli *k = kzalloc(sizeof *k); k->which = f->n->arg; laddt(&idev[k->which].cl, &k->l); f->priv = k; return 0; } static void in_close(File *f) { Cli *k = f->priv; ldel(&k->l); kfree(k); }
 static i64 in_read(File *f, void *u, size_t n, u64 *p) { (void)p; Cli *k = f->priv; while (k->r == k->w) { if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&idev[k->which].wq, 0, true) == -EINTR) return -ERESTART; } size_t d = 0; while (d + sizeof(Ev) <= n && k->r != k->w) { if (copy_out((u8 *)u + d, &k->q[k->r], sizeof(Ev))) return -EFAULT; k->r = (k->r + 1) % 256; d += sizeof(Ev); } return (i64)d; }
 static int in_poll(File *f, PollCtx *c) { Cli *k = f->priv; poll_on(c, &idev[k->which].wq); return k->r != k->w ? POLLIN | POLLRDNORM : 0; }
@@ -185,7 +185,7 @@ void key(u16 code, bool down); void key(u16 code, bool down) {
     static bool sh, ct, al, gr, caps; bool rep = down && idev[0].key[code / 8] >> code % 8 & 1; if (code == 119 && !down) {} ev(0, 1, code, down ? rep ? 2 : 1 : 0); ev(0, 0, 0, 0);
     if (code == 42 || code == 54) sh = down; else if (code == 29 || code == 97) ct = down; else if (code == 56) al = down; else if (code == 100) gr = down; else if (code == 58 && down && !rep) caps = !caps;
     if (down && ct && al && code == 111) power_reset();
-    if (!down || kbd_off) return;
+    if (!down || kbd_off || !tty0) return;
     const char *s = NULL; static const struct { u16 c; const char *s; } sp[] = { { 103, "\33[A" }, { 108, "\33[B" }, { 106, "\33[C" }, { 105, "\33[D" }, { 102, "\33[1~" }, { 107, "\33[4~" }, { 104, "\33[5~" }, { 109, "\33[6~" }, { 110, "\33[2~" }, { 111, "\33[3~" }, { 59, "\33[[A" }, { 60, "\33[[B" }, { 61, "\33[[C" }, { 62, "\33[[D" }, { 63, "\33[[E" }, { 64, "\33[17~" }, { 65, "\33[18~" }, { 66, "\33[19~" }, { 67, "\33[20~" }, { 68, "\33[21~" }, { 96, "\r" }, { 98, "/" }, { 86, "<" } };
     if (code < 58) { bool up = sh; s = km[gr ? 2 : up][code]; if (caps && s && !gr && (code >= 16 && code <= 50) && ((s[0] | 32) >= 'a' || (u8)s[0] > 127)) s = km[!up][code]; } else for (u32 i = 0; i < NEL(sp); i++) if (sp[i].c == code) s = sp[i].s;
     if (!s && code >= 71 && code <= 83) { static const char *const kp[] = { "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "0", "." }; s = kp[code - 71]; }
@@ -211,7 +211,7 @@ void mouse_irq(void) {
     if (!n && !(v & 8)) return; pk[n++] = v; if (n < (wheel ? 4 : 3)) return; n = 0; i32 dx = pk[1] - (pk[0] << 4 & 256), dy = pk[2] - (pk[0] << 3 & 256); if (dx) ev(1, 2, 0, dx); if (dy) ev(1, 2, 1, -dy); if (wheel && pk[3] & 15) { i32 z = (i32)(pk[3] << 28) >> 28; ev(1, 2, 8, -z); } buttons(pk[0] & 7); ev(1, 0, 0, 0);
 }
 /* From USB. A pointer that says where it is and one that says how far it went may both be there; X was told at the start which of the two ours is */
-void pointer_abs(void); void pointer_abs(void) { if (lempty(&idev[1].cl)) { idev[1].abs = true; idev[1].name = "Krox pointer"; } }      /* only before X has looked */
+void pointer_abs(void); void pointer_abs(void) { if (!idev[1].cl.n || lempty(&idev[1].cl)) { idev[1].abs = true; idev[1].name = "Krox pointer"; } }      /* only before X has looked */
 void pointer_say(bool abs, i32 x, i32 y, i32 wheel_, u32 b); void pointer_say(bool abs, i32 x, i32 y, i32 wheel_, u32 b) {
     static i32 px = 32768, py = 32768, lx = -1, ly; if (lx < 0) { lx = (i32)fb.w / 2; ly = (i32)fb.h / 2; } i32 w = (i32)MAX(fb.w, 1u), h = (i32)MAX(fb.h, 1u);
     if (idev[1].abs) { if (abs) { px = x; py = y; } else if (x || y) { px = MAX(0, MIN(65535, px + x * 65535 / w)); py = MAX(0, MIN(65535, py + y * 65535 / h)); } if (abs || x || y) { ev(1, 3, 0, px); ev(1, 3, 1, py); } }
@@ -223,7 +223,7 @@ void input_init(void) {
     if (ps2) { ps2_wait(true); outb(0x64, 0xa8); ps2_wait(true); outb(0x64, 0x20); u8 c = aux_get(); c = (u8)((c | 0x43) & ~0x30); ps2_wait(true); outb(0x64, 0x60); ps2_wait(true); outb(0x60, c); aux(0xf6); aux(0xf3); aux(200); aux(0xf3); aux(100); aux(0xf3); aux(80); aux(0xf2); wheel = aux_get() == 3; aux(0xf3); aux(100); }
     u32 b = 0; if (vmcmd(10, 0, &b, 0, 0) != 0xffffffff && b == 0x564d5868) { vmcmd(41, 0x45414552, 0, 0, 0); if ((vmcmd(40, 0, 0, 0, 0) & 0xffff) > 0) { vmcmd(39, 1, 0, 0, 0); vmcmd(41, 0x53424152, 0, 0, 0); vmabs = true; } }
     if (ps2) { aux(0xf4); for (int i = 0; i < 1000 && inb(0x64) & 1; i++) inb(0x60); }
-    idev[0].name = "Krox keyboard"; idev[1].name = vmabs ? "Krox pointer" : "Krox mouse"; idev[1].abs = vmabs; for (u16 i = 0; i < 2; i++) { li(&idev[i].cl); wq_init(&idev[i].wq); idev[i].id[0] = 0x11; idev[i].id[1] = 1; idev[i].id[2] = i + 1; char p[24]; snprintf(p, sizeof p, "/dev/input/event%d", i); mkdev(p, S_CHR | 0660, MKDEV(13, 64u + i), &in_ops)->arg = i; }
+    idev[0].name = "Krox keyboard"; idev[1].abs |= vmabs; idev[1].name = idev[1].abs ? "Krox pointer" : "Krox mouse"; for (u16 i = 0; i < 2; i++) { li(&idev[i].cl); wq_init(&idev[i].wq); idev[i].id[0] = 0x11; idev[i].id[1] = 1; idev[i].id[2] = i + 1; char p[24]; snprintf(p, sizeof p, "/dev/input/event%d", i); mkdev(p, S_CHR | 0660, MKDEV(13, 64u + i), &in_ops)->arg = i; }
 }
 void dev_init(void) {
     static const struct { const char *p; u32 m, r; const Ops *o; } l[] = { { "/dev/null", 0666, MKDEV(1, 3), &null_ops }, { "/dev/zero", 0666, MKDEV(1, 5), &zero_ops }, { "/dev/full", 0666, MKDEV(1, 7), &full_ops }, { "/dev/random", 0666, MKDEV(1, 8), &rand_ops }, { "/dev/urandom", 0666, MKDEV(1, 9), &rand_ops }, { "/dev/kmsg", 0644, MKDEV(1, 11), &kmsg_ops }, { "/dev/krox-radar", 0444, MKDEV(10, 200), &radar_ops }, { "/dev/krox-save", 0666, MKDEV(10, 201), &save_ops }, { "/dev/tty", 0666, MKDEV(5, 0), &curtty }, { "/dev/console", 0600, MKDEV(5, 1), &tty_ops }, { "/dev/ptmx", 0666, MKDEV(5, 2), &ptm_ops }, { "/dev/tty0", 0620, MKDEV(4, 0), &tty_ops }, { "/dev/tty1", 0620, MKDEV(4, 1), &tty_ops }, { "/dev/tty7", 0620, MKDEV(4, 7), &tty_ops }, { "/dev/ttyS0", 0620, MKDEV(4, 64), &tty_ops } };
