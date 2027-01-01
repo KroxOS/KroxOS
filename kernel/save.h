@@ -20,6 +20,6 @@ static inline uint32_t save_crc(uint32_t c, const void *v, uint64_t n) { static 
 /* /dev/krox-save */
 typedef struct { uint32_t head, half, tail, marks; uint64_t epoch, seq, used; } SaveJoin;      /* used: a bit for each block of the store */
 typedef struct { int32_t fd; uint32_t n; uint64_t size, blocks; } SaveMap;                       /* blocks: n numbers of blocks of the partition, 0 for a hole */
-typedef struct { uint32_t on, dirty, half, tail, blocks, used, marks, full; uint64_t gen, epoch, seq; } SaveInfo;
+typedef struct { uint32_t on, dirty, half /* blocks of one */, tail, blocks, used, marks, full; uint64_t gen, epoch, seq; } SaveInfo;
 enum { SV_JOIN = 0x4b01, SV_WAIT, SV_HOLD, SV_SWAP, SV_MARK, SV_BACK, SV_INFO, SV_MAP, SV_SYNC };
 #endif

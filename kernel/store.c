@@ -81,7 +81,7 @@ static i64 batch(bool all) {
     while (!lempty(&dirty)) {
         Save *s = OF(dirty.n, Save, l); Node *n = s->n; if (no == MOST || np + 1024 > MOST || rn > room) { more = no || np; break; } char *p = path_of(n, b, 4096);
         if (!keeps(p) || !kind(n)) { ldel(&s->l); s->listed = false; ndirty--; s->data = false; s->mapped = false; own[no++] = n; continue; }
-        if (!s->data) { rec('A', n, p, NULL); ldel(&s->l); s->listed = false; ndirty--; own[no++] = n; continue; }
+        if (!s->data) { rec('A', n, p, NULL); ldel(&s->l); s->listed = false; ndirty--; if (s->mapped) { s->inmaps = true; laddt(&maps, &s->l); } else own[no++] = n; continue; }
         size_t a = rec('W', n, p, NULL); ((SaveRec *)(rb + a))->cut = s->cut; u64 np_ = UP(n->size, PG) / PG, i = 0; SaveRun r = { 0 }; bool part = false;
         if (s->nk < MIN(np_, s->nb)) { u32 *k = kzalloc(MIN(np_, s->nb) * 4); if (s->blk) memcpy(k, s->blk, s->nk * 4); kfree(s->blk); s->blk = k; s->nk = MIN(np_, s->nb); }
         for (; i < s->nb && i < np_; i++) {
@@ -105,7 +105,7 @@ static i64 batch(bool all) {
     if (e == -EIO) { on = false; kprintf("The virtual disk does not take what is written to it. Nothing is saved from now on.\n"); }      /* the log stays whole up to the batch before */
     kfree(r); kfree(b); kfree(pg); kfree(to); for (u32 i = 0; i < no; i++) node_put(own[i]); kfree(own); return e ? e : more;
 }
-i64 sv_sync(bool all) { if (!on) return 0; i64 e; while (busy || held) if (wq_sleep(&wq, 0, true) == -EINTR) return -EINTR; busy = true; while ((e = batch(all)) == 1) {} busy = false; wq_wake(&wq); return e; }
+i64 sv_sync(bool all) { if (!on) return 0; i64 e; while (busy || held) if (wq_sleep(&wq, 0, true) == -EINTR) return -EINTR; busy = true; while ((e = batch(false)) == 1) {} if (all && !e) while ((e = batch(true)) == 1) {} busy = false;      /* first what is on the list: from it files come to those that are compared */ wq_wake(&wq); return e; }
 /* fsync: nothing to do for a file that is not kept, or did not change */
 i64 sv_fsync(Node *n) { if (!on || !n || (!rn && !(n->save && n->save->listed))) return 0; i64 e = sv_sync(n->save && n->save->mapped); return e == -EINTR ? 0 : e; }
 
@@ -139,5 +139,5 @@ static i64 dev_ioctl(File *f, u32 c, u64 u) {
 }
 static void dev_close(File *f) { if (held && f->flags & O_ACC && !cur->p->euid) { held = false; wq_wake(&wq); } }
 /* Before the machine goes off. */
-void sv_end(void) { if (!on) return; for (int i = 0; i < 50 && (busy || held); i++) wq_sleep(&wq, now_ns() + SEC / 10, false); if (busy || held) return; busy = true; while (batch(true) == 1) {} }
+void sv_end(void) { if (!on) return; for (int i = 0; i < 50 && (busy || held); i++) wq_sleep(&wq, now_ns() + SEC / 10, false); if (busy || held) return; busy = true; while (batch(false) == 1) {} while (batch(true) == 1) {} }
 const Ops save_ops = { .close = dev_close, .read = dev_read, .write = dev_write, .ioctl = dev_ioctl };
