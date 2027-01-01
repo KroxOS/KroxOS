@@ -1,0 +1,14 @@
+#!/bin/sh
+# The read-only rule must hold before anything looks at a disk. Network cards are not needed this early.
+[ "$1" = prereqs ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+manual_add_modules loop squashfs overlay isofs nls_utf8
+copy_exec /usr/sbin/blockdev /usr/sbin
+copy_exec /usr/sbin/losetup /usr/sbin
+copy_exec /usr/sbin/e2fsck /usr/sbin
+mkdir -p "$DESTDIR/usr/lib/udev/rules.d"
+cp /etc/udev/rules.d/01-krox-internal-disks-read-only.rules "$DESTDIR/usr/lib/udev/rules.d/"
+for part in net infiniband scsi/qla2xxx scsi/lpfc scsi/bfa scsi/be2iscsi scsi/bnx2fc scsi/bnx2i scsi/qedf scsi/qedi scsi/cxgbi scsi/csiostor media; do
+	find "${DESTDIR:?}/usr/lib/modules" -path "*/kernel/drivers/$part/*" -name '*.ko*' -delete
+done
+exit 0

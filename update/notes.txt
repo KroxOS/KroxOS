@@ -1,0 +1,2 @@
+tr=KroxOS 1.2: 32-bit .exe programlar ve kurulum sihirbazları artık kendi çekirdeğimiz Krox'ta da açılıyor. Güncellemeden sonra günlük KroxOS'u bir kere açıp bir iki dakika bekle, parçaları kendisi hazırlar (diskte 1,6 GB). Kurduğun Windows programları arama kutusundan artık gerçekten açılıyor.
+en=KroxOS 1.2: 32-bit .exe programs and installers now open on our own Krox kernel too. After the update start the daily KroxOS once and give it a minute or two, it gets the parts ready by itself (1.6 GB on the disk). Windows programs you installed now really open from the search box.

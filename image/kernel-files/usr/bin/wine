@@ -1,0 +1,2 @@
+#!/bin/sh
+export WINESERVER=/usr/lib/wine/wineserver64; exec /usr/lib/wine/wine64 "$@"

@@ -1,0 +1,5 @@
+id=sekme
+name=Sekme
+version=1.0
+about=Işıklı tuğla kırma oyunu
+caps=

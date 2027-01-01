@@ -1,0 +1,9 @@
+#!/bin/sh
+# The volume on the Krox kernel, in the words the desktop knows from WirePlumber.
+V=/dev/krox-volume; [ -e $V ] || exit 1; read -r v m l < $V
+case "$1" in
+get-volume) [ "$m" = 1 ] && m=" [MUTED]" || m=; printf 'Volume: %d.%02d%s\n' $((v / 100)) $((v % 100)) "$m" ;;
+set-volume) shift; [ "$1" = -l ] && shift 2; case "$2" in *%+) n=$((v + ${2%\%+})) ;; *%-) n=$((v - ${2%\%-})) ;; *%) n=${2%\%} ;; *) n=$(awk "BEGIN { printf \"%d\", $2 * 100 + .5 }") ;; esac; [ "$n" -lt 0 ] && n=0; [ "$n" -gt 100 ] && n=100; echo "$n" > $V ;;
+set-mute) case "$3" in toggle) m=$((1 - m)) ;; *) m=$3 ;; esac; echo "mute $m" > $V ;;
+*) exit 1 ;;
+esac

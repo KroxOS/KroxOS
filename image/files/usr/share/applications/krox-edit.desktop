@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Editor
+Comment=Write text and code
+Exec=krox-edit %f
+Icon=krox-edit
+MimeType=text/plain;

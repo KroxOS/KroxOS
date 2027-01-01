@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Brave
+Comment=Browse the internet
+Exec=krox-web %U
+Icon=brave-browser
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;application/pdf;

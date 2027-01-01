@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Folders, USB sticks, programs
+Exec=krox-files %f
+Icon=krox-files
+MimeType=inode/directory;

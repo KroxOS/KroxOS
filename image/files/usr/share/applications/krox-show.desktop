@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Smoothness and power
+Comment=Limits, ghosts and crashes, live
+Exec=krox-show
+Icon=krox-show

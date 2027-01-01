@@ -1,0 +1,5 @@
+id=hesap
+name=Hesap
+version=1.0
+about=Bütün satırı okuyan hesap makinesi
+caps=

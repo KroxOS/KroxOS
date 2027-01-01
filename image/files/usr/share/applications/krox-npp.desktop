@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Notepad++
+Comment=Text editor, a Windows program
+Exec=krox-run /home/krox/Apps/Notepad++/notepad++.exe
+Icon=krox-npp

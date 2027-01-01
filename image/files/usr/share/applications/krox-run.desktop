@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Windows program
+Comment=Opens .exe files
+Exec=krox-run %f
+Icon=krox-exe
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/x-dosexec;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-shortcut;

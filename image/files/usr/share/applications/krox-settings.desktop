@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Look, screen, sound, network
+Exec=krox-settings
+Icon=krox-settings

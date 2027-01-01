@@ -1,0 +1,11 @@
+[Unit]
+Description=KroxOS first picture
+DefaultDependencies=no
+After=systemd-udevd.service systemd-tmpfiles-setup-dev.service
+Before=getty@tty1.service
+ConditionKernelCommandLine=!nomodeset
+[Service]
+Type=simple
+ExecStart=/usr/bin/krox-splash
+ExecStop=/bin/true
+SendSIGKILL=no

@@ -1,0 +1,16 @@
+#!/bin/bash
+# What Windows programs need, laid out on the virtual disk where our own kernel can read it in place: /krox/win.
+# Once after the installation, and again when Wine changes. Nothing is fetched, all of it comes from the system itself.
+set -u; X=${1:-/run/krox/disk} B=${2:-/run/krox/base}; L=usr/lib/x86_64-linux-gnu/wine I=usr/lib/i386-linux-gnu/wine
+[ "$(id -u)" = 0 ] && [ -d "$X/krox" ] && [ -d "$B/$L" ] || exit 1; N=$X/krox/win.new; want="1 $(stat -c '%Y %s' "$B/$L/x86_64-windows/ntdll.dll" "$B/$I/i386-windows/ntdll.dll" | tr '\n' ' ')"
+[ "$(cat "$X/krox/win/.version" 2>/dev/null)" = "$want" ] && exit 0
+[ "$(df --output=avail -BM "$X" | tail -1 | tr -dc 0-9)" -gt 4000 ] || { echo "krox-share: no room" >&2; exit 1; }
+rm -rf "${N:?}"; mkdir -p "$N/$L/i386-windows" "$N/usr/share" "$N/home/krox" && chown 1000:1000 "$N/home/krox" && chmod --reference="$B/home/krox" "$N/home/krox" || exit 1
+cp -a "$B/$L/x86_64-windows" "$B/$L/x86_64-unix" "$N/$L/" && cp -a "$B/$I/i386-windows/." "$N/$L/i386-windows/" && cp -a "$B/usr/share/wine" "$N/usr/share/" || exit 1
+# The Windows folder of the person holds the same files once more: a name that starts with @ says "this one", krox-store gives it the same blocks.
+W=home/krox/.wine; (cd "$B/$W" && find . -type d -print0 | while IFS= read -r -d '' d; do mkdir -p "$N/$W/$d"; done; find . ! -type d -print0) | while IFS= read -r -d '' f; do
+    s= ; case $f in ./drive_c/windows/system32/*) s=$L/x86_64-windows/${f##*/} ;; ./drive_c/windows/syswow64/*) s=$L/i386-windows/${f##*/} ;; esac
+    if [ -n "$s" ] && [ ! -L "$B/$W/$f" ] && cmp -s "$B/$W/$f" "$N/$s"; then ln -s "@/$s" "$N/$W/$f"; else cp -a "$B/$W/$f" "$N/$W/$f"; fi
+done
+chown -hR 1000:1000 "$N/$W" && echo "$want" > "$N/.version" && sync -f "$X" || exit 1
+rm -rf "${X:?}/krox/win.old"; [ -d "$X/krox/win" ] && mv "$X/krox/win" "$X/krox/win.old"; mv "$N" "$X/krox/win"; sync -f "$X"; rm -rf "${X:?}/krox/win.old"

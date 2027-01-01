@@ -1,0 +1,6 @@
+#!/bin/sh
+# The browser on the Krox kernel. The kernel has no walls between programs of one user yet, so Brave's own sandbox cannot start.
+set -- --password-store=basic --no-first-run --no-default-browser-check --no-sandbox --test-type --disable-gpu --disable-breakpad "$@"
+grep -qs theme=gunduz "$HOME/.config/krox/look" || set -- --force-dark-mode "$@"
+grep -qs lang=en "$HOME/.config/krox/look" || export LANGUAGE=tr
+exec /opt/brave.com/brave/brave "$@"

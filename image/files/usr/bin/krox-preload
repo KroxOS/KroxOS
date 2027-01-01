@@ -1,0 +1,8 @@
+#!/bin/sh
+# Once the desktop is quiet, reads what .exe files need into spare RAM, so their first start is quick.
+# This is cache: Linux gives it back the moment a program wants the room.
+sleep 20
+have=$(awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)
+[ "$have" -gt 1200 ] || exit 0
+# one file, then a rest: it runs only while nobody else wants the processor, and never holds the disk for long
+exec chrt -i 0 ionice -c 3 sh -c 'while read -r f; do cat "$f"; sleep 0.2; done < /usr/share/krox/preload.list' > /dev/null 2>&1

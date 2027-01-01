@@ -1,0 +1,38 @@
+#!/bin/bash
+# The words of the KroxOS terminal: hud ghost freeze thaw limit snapshot crash-test radar kroxhelp. Each is a link to this file.
+me=${0##*/}; [ "$me" = krox-cmd ] && { me=${1:-kroxhelp}; shift; }
+R=$'\e[31m'; B=$'\e[1m'; G=$'\e[32m'; M=$'\e[90m'; N=$'\e[0m'; [ -t 1 ] || R= B= G= M= N=
+die() { echo "$R$1$N" >&2; exit 1; }
+# a number, or a name: the oldest process of yours that is called so stands for the app
+pid() {
+    [ -n "${1:-}" ] || die "Hangi uygulama? Örnek: $me brave   ya da   $me 1234"; [[ $1 =~ ^[0-9]+$ ]] && { [ -d "/proc/$1" ] || die "$1 diye bir işlem yok"; echo "$1"; return; }
+    p=$(pgrep -u "$(id -u)" -o -x -- "$1" || pgrep -u "$(id -u)" -o -i -- "$1" || pgrep -u "$(id -u)" -f -i -- "$1" | grep -vx -e $$ -e $PPID | head -1); [ -n "$p" ] || die "\"$1\" adında açık bir uygulama yok"; echo "$p"
+}
+name() { tr '\0' ' ' < "/proc/$1/cmdline" | cut -c1-60; }
+case $me in
+hud) krox-do hud ;;
+ghost) [ $# -gt 0 ] || die "Hangi uygulama hayalet açılsın? Örnek: ghost brave"; case $1 in brave) shift; set -- krox-web "$@" ;; dosyalar|files) shift; set -- krox-files "$@" ;; terminal) shift; set -- krox-term "$@" ;; esac
+    echo "${M}Hayalet: her şeyi okur, yazdıkları kapanınca yok olur.$N"; exec krox-box ghost "$@" ;;
+freeze|thaw) p=$(pid "${1:-}") || exit; krox-box "$p" "$me" && { [ $me = freeze ] && echo "${B}Donduruldu:$N $(name "$p") ($p)  ${M}geri açmak: thaw $p$N" || echo "${B}Çözüldü:$N $(name "$p") ($p)"; } ;;
+limit) p=$(pid "${1:-}") || exit; shift; [ $# -gt 0 ] || { krox-box show "$p" | grep -E 'max_memory|memory_bytes|cpu_quota|network_allowed'; exit; }; a=()
+    while [ $# -gt 0 ]; do case $1 in --ram=*|--cpu=*|--net=*) k=${1%%=*}; v=${1#*=} ;; --ram|--cpu|--net) k=$1; v=${2:-}; shift ;; *) die "Kullanım: limit <pid|ad> [--ram MB|off] [--cpu YÜZDE|off] [--net on|off]" ;; esac; case $k in --ram) a+=("mem=$v") ;; --cpu) a+=("cpu=$v") ;; --net) a+=("net=$v") ;; esac; shift; done
+    krox-box "$p" "${a[@]}" && echo "${B}Sınır çekirdekte:$N $(name "$p") ($p)  ${a[*]}" ;;
+snapshot) ow=; [ "$(uname -s)" = Krox ] && ow=1
+    case ${1:-list} in create) shift; o=$(krox-snap create "${*:-Terminalden}") && echo "$G${o#S created }$N" || die "Olmadı: ${o#E }" ;; list) o=$(krox-snap list 2>&1) || die "Bu özellik kurulu sistemde çalışır (${o#E })"; [ -n "$o" ] && echo "$o" || echo "Henüz yok: snapshot create isim" ;;
+    rollback) [ -n "${2:-}" ] || die "Hangisi? Önce: snapshot list"; if [ -n "$ow" ]; then echo "KroxOS yeniden açılacak ve ev klasörün o hâline dönecek."; else echo "Masaüstü kapanıp o hâlden yeniden açılacak; ev klasöründeki dosyalar ${3:+da }${3:-kalır}."; fi; read -rp "Devam? [e/H] " y; [[ $y == [eE]* ]] && { o=$(krox-snap rollback "$2" "${3:-}" 2>&1) || die "Olmadı: ${o#E }"; } ;;
+    delete) krox-snap delete "${2:-}" ;; *) echo "snapshot create [isim] | list | rollback <no> [all] | delete <no>" ;; esac ;;
+crash-test) exec krox-guard crash-test "$@" ;;
+radar) f=${XDG_RUNTIME_DIR:-/tmp}/krox-radar; [ -s "$f" ] && tail -n 25 "$f" | awk -F'\t' '{printf "%s  %-20s %-6s %s\n",$1,$2,$4,$5}' || echo "Radar boş: kimse izinsiz bir şeye uzanmadı." ;;
+*) cat <<T
+${B}KroxOS terminali$N
+  ${G}hud$N                              canlı ölçüm ekranı (Super+H)
+  ${G}ghost$N <uygulama>                 iz bırakmadan aç
+  ${G}freeze$N / ${G}thaw$N <pid|ad>           dondur / çöz
+  ${G}limit$N <pid|ad> --ram 200 --cpu 20 --net off
+  ${G}snapshot$N create|list|rollback    zaman makinesi
+  ${G}crash-test$N compositor|windows|shell|files|guard [hang]
+  ${G}bench$N                            bu makinenin gerçek hızları
+  ${G}radar$N                            kim neye uzandı
+  ${G}krox-app$N list|run|install|remove kendi uygulamaların
+T
+;; esac

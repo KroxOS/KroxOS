@@ -1,0 +1,10 @@
+# KroxOS never writes to the disks inside the computer. The kernel itself refuses.
+# USB sticks and memory cards stay writable, and the virtual disk made for KroxOS (no real disk is a vd with this serial).
+ACTION!="add|change", GOTO="krox_end"
+SUBSYSTEM!="block", GOTO="krox_end"
+KERNEL!="sd*|nvme*|vd*|hd*|xvd*|mmcblk*", GOTO="krox_end"
+KERNEL=="vd*", ATTRS{serial}=="KROXDISK", GOTO="krox_end"
+SUBSYSTEMS=="usb", GOTO="krox_end"
+KERNEL=="mmcblk*", SUBSYSTEMS=="mmc", ATTRS{type}=="SD", GOTO="krox_end"
+RUN+="/usr/sbin/blockdev --setro /dev/%k"
+LABEL="krox_end"

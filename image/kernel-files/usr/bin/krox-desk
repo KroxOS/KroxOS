@@ -1,0 +1,11 @@
+#!/bin/sh
+# krox-session for the Krox kernel: no systemd, no message bus, no Windows programs.
+cd "$HOME"; export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24 GTK_A11Y=none NO_AT_BRIDGE=1 GTK_THEME=Adwaita:dark GSETTINGS_BACKEND=memory GIO_USE_VFS=local GIO_USE_VOLUME_MONITOR=unix DBUS_SESSION_BUS_ADDRESS=disabled: LIBGL_ALWAYS_SOFTWARE=1
+rm -f "$HOME"/.config/BraveSoftware/Brave-Browser/Singleton*        # a lock from the other kernel or from before the plug was pulled: nothing runs yet
+{ n=0; until krox-guard run || [ $n -gt 50 ]; do n=$((n + 1)); [ $n -gt 5 ] && sleep 1; done; } & g=$!
+kb=$(cat .config/krox/keyboard 2>/dev/null); setxkbmap -layout "${kb:-tr,us}" 2>/dev/null
+[ -x .krox-start ] && ./.krox-start &
+krox-update watch >/dev/null 2>&1 &
+krox-store info 2>/dev/null | grep -qx 'on 1' || { sleep 6; krox-say "Bu açılışta dosyalar saklanmıyor" "Günlük KroxOS'u bir kere aç, yeri o hazırlar"; } &
+( while sleep 60; do [ -f /run/krox/save.full ] && { krox-say "Krox'un kayıt alanı doldu" "Günlük KroxOS'u bir kere aç, hepsini devralır"; break; }; done ) &
+wait $g
