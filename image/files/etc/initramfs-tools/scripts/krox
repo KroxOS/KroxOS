@@ -7,11 +7,19 @@ krox_pack() { # FILE FOLDER : reads on all processors where the kernel can
 	mkdir -p "$2"; l=$(losetup -f); losetup -r "$l" "$1" || return 1
 	mount -t squashfs -o ro,noatime,threads=multi "$l" "$2" 2>/dev/null || mount -t squashfs -o ro,noatime "$l" "$2"
 }
-krox_find() { # sticks have a name link; discs are looked at one by one
+krox_find() { # sticks have a name link; discs are looked at one by one; then sticks with the files copied onto them (FAT), on USB only
 	for dev in /dev/disk/by-label/KROXOS /dev/sr0 /dev/sr1 /dev/sr2; do
 		[ -b "$dev" ] && mount -t iso9660 -o ro,noatime "$dev" /run/krox/cd 2>/dev/null || continue
 		[ -f /run/krox/cd/live/filesystem.squashfs ] && return 0
 		umount /run/krox/cd
+	done
+	for s in /sys/block/sd*; do
+		case "$(readlink -f "$s")" in */usb[0-9]*) ;; *) continue ;; esac
+		for dev in "/dev/${s##*/}" "/dev/${s##*/}"[0-9]*; do
+			[ -b "$dev" ] && mount -t vfat -o ro,noatime "$dev" /run/krox/cd 2>/dev/null || continue
+			[ -f /run/krox/cd/live/filesystem.squashfs ] && return 0
+			umount /run/krox/cd
+		done
 	done
 	return 1
 }
@@ -78,7 +86,7 @@ krox_merge() { # TARGET : what people did on our own kernel comes into their fil
 	umount "$1/proc"; umount -l "$1/run"; umount "$1/dev"; return $r
 }
 mountroot() {
-	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
+	modprobe -a loop squashfs overlay isofs nls_utf8 nls_cp437 nls_iso8859-1 usb-storage uas 2>/dev/null
 	n=0; mkdir -p /run/krox/cd /run/krox/ram /run/krox/disk; how=krox_find; grep -qw krox.disk /proc/cmdline && how=krox_disk
 	until $how; do
 		n=$((n + 1)); [ $n -gt 600 ] && panic "The KroxOS stick or disc was not found. Try another USB port."
