@@ -51,6 +51,11 @@ ok('window dying in mid drag does no harm', wm.poll() is None and dw not in lst(
 ka = geo(a); os.kill(wm.pid, signal.SIGKILL); time.sleep(.4); wm = start([B + 'krox-wm']); ok('a killed manager loses no window', until(lambda: a in lst() and b in lst())); time.sleep(.4); ok('and puts it back where it was', all(abs(x - y) < 2 for x, y in zip(geo(a), ka)))
 os.kill(bar.pid, signal.SIGKILL); time.sleep(.3); bar = start([B + 'krox-bar']); time.sleep(.7)
 sh('xdotool key super'); time.sleep(.6); shot('/tmp/wm-menu.png'); sh('xdotool key Escape'); time.sleep(.2)
+# zen: the bar goes, the mouse at the upper edge brings it back, one click leaves
+def seen(n): return 'IsViewable' in sh(f'xwininfo -name {n} | grep "Map State"')
+sh('xdotool mousemove 600 400'); sh(B + 'krox-do mode zen'); time.sleep(.8); ok('zen hides the bar and says how to leave', not seen('KroxBar') and seen('KroxNote')); shot('/tmp/wm-zen.png')
+sh('xdotool mousemove 600 300 mousemove 600 0'); time.sleep(.5); ok('the mouse at the upper edge brings the bar back', seen('KroxBar')); sh('xdotool mousemove 600 300'); time.sleep(.5); ok('and it goes again', not seen('KroxBar'))
+sh('xdotool mousemove 600 0'); time.sleep(.5); sh('xdotool mousemove 80 16 click 1'); time.sleep(.6); ok('one click on it leaves zen', card('_KROX_MODE') == 0 and seen('KroxBar')); sh('xdotool click 1'); time.sleep(.4); m1 = card('_KROX_MODE'); sh('xdotool click 1'); time.sleep(.4); ok('the button never leads into zen', m1 == 1 and card('_KROX_MODE') == 0)
 # what a Windows installer leaves behind: every \ written four times, in a folder inside a folder
 W = '/tmp/kh/.local/share/applications/wine/Programs/Firma/Zorlu'; os.makedirs(W, exist_ok=True); got = '/tmp/kh/got'; os.path.exists(got) and os.unlink(got)
 open('/tmp/kh/yaz', 'w').write('#!/bin/sh\nfor a; do echo "$a"; done > /tmp/kh/got\n'); os.chmod('/tmp/kh/yaz', 0o755)
