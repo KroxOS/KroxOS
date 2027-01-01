@@ -50,8 +50,8 @@ void schedule(void) {
         Thread *keep = cur; cur = NULL; arm(); u64 a = rdtsc(); __asm__ volatile("sti; hlt; cli"); cur = keep; idle_tsc += rdtsc() - a;
     }
     Thread *t = OF(qs[l].n, Thread, run); ldel(&t->run); t->queued = false; resched = false; arm_ = true; ran_at[l] = now_ns(); slice_end = ran_at[l] + (l == 3 ? 12000000 : 6000000); ts = rdtsc(); t->t_run = ts; if (t == o) { o->t_in = ts; return; }
-    if (o && o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); } t->t_in = ts;
-    stat_ctx++; cur = t; mm_use(t->p->mm); set_kstack((u64)t->kstack + KSTACK * PG); wrmsr(0xc0000100, t->fs); wrmsr(0xc0000102, t->gs); fpu_load(t); 
+    if (o && o->state != T_DEAD) { fpu_save(o); o->fs = rdmsr(0xc0000100); if (o->wow) { o->gs = rdmsr(0xc0000102); seg_save(o); } } t->t_in = ts;
+    stat_ctx++; cur = t; mm_use(t->p->mm); set_kstack((u64)t->kstack + KSTACK * PG); if (t->wow || (o && o->wow)) seg_load(t); wrmsr(0xc0000100, t->fs); wrmsr(0xc0000102, t->gs); fpu_load(t); 
     switch_to(o ? &o->ksp : &idle_ksp, t->ksp); reap_corpse();
 }
 /* Long work inside the kernel stops here for a moment: interrupts come in, and who is more urgent goes first. Only where the
@@ -94,7 +94,7 @@ again: for (;;) { if (cur->p->box) box_gate(); if (!resched) break; schedule(); 
 int sys_c(Regs *r) {
     u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; cur->regs = r; cur->in_sys = true; cur->syscall = (int)r->rax; r->no = 256; r->err = r->rax;
     u64 nr = r->rax, a1 = r->rdi, a2 = r->rsi, a3 = r->rdx, sc0 = rdtsc(); (void)a1; (void)a2; (void)a3; i64 v = syscall(r); if (show_errs) { if (!rl_) rl_ = kzalloc(8192 * sizeof *rl_); struct Rl *l = &rl_[rl_n++ & 8191]; *l = (struct Rl){ cur->tid, (int)nr, a1, a2, a3, r->r10, v }; } if (show_errs && v < 0 && v > -512 && v != -EAGAIN && v != -ENOENT && v != -ETIMEDOUT && v != -EINTR && v != -EINPROGRESS) { bool q = con_quiet; con_quiet = true; kprintf("[%d %s] call %lu(%lx, %lx, %lx, %lx) = %ld\n", cur->tid, cur->comm, nr, a1, a2, a3, r->r10, v); con_quiet = q; } if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { if (nr == 257 && rdtsc() - sc0 > tsc_khz) { char nm[128]; str_in(nm, (void *)a2, 127); bool q = con_quiet; con_quiet = true; kprintf("slow open %s %lu us %lx\n", nm, (rdtsc() - sc0) * 1000 / tsc_khz, a3); con_quiet = q; } if (nr < 512) { sc_n[nr]++; sc_t[nr] += rdtsc() - sc0; } } if (r->no == 256) r->rax = (u64)v;   /* no is changed by exec and sigreturn, which set every register */
-    return r->no != 256 || r->cs != 0x2b;
+    return r->no != 256 || r->cs != 0x33 || cur->wow;      /* sysret leaves a stack segment behind that 32-bit code cannot use on some processors */
 }
 
 /* ---- birth ---- */
@@ -130,7 +130,7 @@ i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
         if (fl & 0x800) { p->sh = o->sh; o->sh->ref++; } else { p->sh = kmalloc(sizeof(Sighand)); *p->sh = *o->sh; p->sh->ref = 1; if (fl & 0x100000000ul) for (int i = 1; i < 65; i++) if (p->sh->a[i].h > 1) p->sh->a[i].h = 0; }
     }
     ready(t); *t->regs = *r; t->regs->rax = 0; if (sp) t->regs->rsp = sp;
-    t->mask = cur->mask; memcpy(t->comm, cur->comm, 16); fpu_save(cur); memcpy(t->fpu, cur->fpu, fpu_size); t->fs = fl & 0x80000 ? tls : rdmsr(0xc0000100); t->gs = rdmsr(0xc0000102);
+    t->mask = cur->mask; memcpy(t->comm, cur->comm, 16); fpu_save(cur); memcpy(t->fpu, cur->fpu, fpu_size); t->fs = fl & 0x80000 ? tls : rdmsr(0xc0000100); t->gs = rdmsr(0xc0000102); if (cur->wow) { t->wow = true; memcpy(t->tls, cur->tls, sizeof t->tls); seg_save(t); }
     if (!(fl & 0x100) ) { t->altsp = cur->altsp; t->altsz = cur->altsz; t->altfl = cur->altfl; }
     i32 id = t->tid; if (fl & 0x100000) PUT(ptid, id);
     if (fl & 0x200000) t->clear_tid = ctid;

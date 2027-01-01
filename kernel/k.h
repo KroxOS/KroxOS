@@ -84,14 +84,14 @@ typedef struct Proc { bool keep, caps; Box *box; u64 nbytes, dbytes; /* over the
 } Proc;
 enum { T_RUN, T_SLEEP, T_STOP, T_DEAD };
 typedef struct Thread {
-    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int lvl; bool tired; u64 burst, t_run; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask;
+    u64 ksp; u8 *kstack; Regs *regs; int tid, state; Proc *p; List run, inproc; u64 fs, gs; void *fpu; u64 mask, saved; bool has_saved, intr, hi, queued, killed, in_sys; Pending pend; u64 wake_at; bool timed; int lvl; bool tired; u64 burst, t_run; u64 clear_tid, robust; u64 altsp, altsz; int altfl; struct Thread *vfork; bool vfwait; List hash; u64 ut, st, t_in; char comm[16]; int syscall; List tq; bool wakeflag; u64 cpu_mask; bool wow; u16 sel[4]; u64 tls[3]; /* runs 32-bit code too: ds es fs gs, and its own segments */
 } Thread;
 extern Thread *cur; extern int nprocs; extern List procs; extern u64 stat_ctx, stat_fork;
 void sched_init(void); void schedule(void); void yield(void); void wake_t(Thread *); int wq_sleep(Wq *, u64 deadline, bool intr); void wq_wake(Wq *); void wq_wake_n(Wq *, int); static inline void wq_init(Wq *q) { li(&q->l); }
 int sleep_until(u64 deadline); /* 0 time came, -EINTR signal */
 void tick(Regs *); void timer_soon(u64 at); void breathe(void); void clock_at(u64 at); extern bool resched; void idle_loop(void) __attribute__((noreturn));
 Thread *thread_new(Proc *, u64 stack_src); Thread *thread_find(int tid); Proc *proc_find(int pid); void proc_exit(int code, bool group) __attribute__((noreturn)); i64 do_clone(Regs *, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig); i64 do_wait(int pid, u64 st, int opt, u64 ru, u64 info, int idtype); i64 do_exec(const char *path, char **argv, char **envp, Regs *);
-void fpu_save(Thread *); void fpu_load(Thread *); extern u32 fpu_size;
+void seg_save(Thread *); void seg_load(Thread *); void seg_reset(void); u16 seg_now(int gs); void fpu_save(Thread *); void fpu_load(Thread *); extern u32 fpu_size;
 void proc_uname(char *six65);
 
 /* ---- limits ---- */

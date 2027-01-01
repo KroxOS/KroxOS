@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
     if (!msi && !bat && !lnk) pe = pe_check(path); else if (access(path, R_OK)) pe.kind = PE_NOREAD;
     struct utsname un; bool own = !uname(&un) && !strcmp(un.sysname, "Krox");
     switch (pe.kind) {
-    case PE_WIN32: if (own) why = "It is a 32-bit program. The Krox kernel runs 64-bit programs so far. Start KroxOS with the other line of the start menu and it opens there."; break;
+    case PE_WIN32: if (own && access("/usr/lib/x86_64-linux-gnu/wine/i386-windows/ntdll.dll", R_OK)) why = "The parts for 32-bit programs are not ready on this disk yet. Open the daily KroxOS once and leave it on for a minute or two: it gets them ready by itself."; break;
     case PE_ARM: why = "It is made for ARM computers. Look for the x64 or 64-bit version on the maker's site."; break;
     case PE_DOS: why = "It is a program for MS-DOS or very old Windows (16-bit). KroxOS runs 32-bit and 64-bit Windows programs."; break;
     case PE_LIBRARY: why = "This is a part of another program, not a program itself. Look for a different .exe in the same folder."; break;

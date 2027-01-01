@@ -49,10 +49,10 @@ void sig_deliver(Regs *r, bool sys) {
         if (re) { if (act.flags & 0x10000000) { r->rax = r->err; r->rip -= 2; } else r->rax = (u64)-EINTR; re = false; }
         u64 sp = r->rsp - 128; if (act.flags & 0x08000000 && cur->altsz && !(cur->altfl & 2) && !(r->rsp > cur->altsp && r->rsp <= cur->altsp + cur->altsz)) sp = cur->altsp + cur->altsz;
         u64 fp = DOWN(sp - fpu_size - 4, 64); sp = DOWN(fp - sizeof(Frame), 16) - 8; Frame f; memset(&f, 0, sizeof f); f.ret = act.restorer; f.si = si; f.uc.flags = 7; f.uc.ss_sp = cur->altsp; f.uc.ss_size = cur->altsz; f.uc.ss_flags = cur->altsz ? 0 : 2; f.uc.mask = cur->has_saved ? cur->saved : cur->mask; cur->has_saved = false;
-        Sc *c = &f.uc.sc; *c = (Sc){ r->r8, r->r9, r->r10, r->r11, r->r12, r->r13, r->r14, r->r15, r->rdi, r->rsi, r->rbp, r->rbx, r->rdx, r->rax, r->rcx, r->rsp, r->rip, r->flags, 0x33, 0, 0, 0x2b, r->err, r->no, f.uc.mask, s == SIGSEGV || s == SIGBUS ? si.addr : 0, fp, { 0 } };
+        Sc *c = &f.uc.sc; *c = (Sc){ r->r8, r->r9, r->r10, r->r11, r->r12, r->r13, r->r14, r->r15, r->rdi, r->rsi, r->rbp, r->rbx, r->rdx, r->rax, r->rcx, r->rsp, r->rip, r->flags, (u16)r->cs, seg_now(1), seg_now(0), 0x2b, r->err, r->no, f.uc.mask, s == SIGSEGV || s == SIGBUS ? si.addr : 0, fp, { 0 } };
         fpu_save(cur); u32 *sw = (u32 *)((u8 *)cur->fpu + 464); memset(sw, 0, 48); if (fpu_size > 512) { sw[0] = 0x46505853; sw[1] = fpu_size + 4; *(u64 *)(sw + 2) = 7; sw[4] = fpu_size; } u32 end = 0x46505845;
         if (copy_out((void *)fp, cur->fpu, fpu_size) || PUT(fp + fpu_size, end) || copy_out((void *)sp, &f, sizeof f)) { cur->p->sh->a[SIGSEGV].h = 0; proc_exit(SIGSEGV, true); }
-        r->rip = act.h; r->rsp = sp; r->rdi = (u64)s; r->rsi = sp + offsetof(Frame, si); r->rdx = sp + offsetof(Frame, uc); r->rax = 0; r->flags &= ~0x500ul; r->no = 0; r->cs = 0x2b; r->ss = 0x23;
+        r->rip = act.h; r->rsp = sp; r->rdi = (u64)s; r->rsi = sp + offsetof(Frame, si); r->rdx = sp + offsetof(Frame, uc); r->rax = 0; r->flags &= ~0x500ul; r->no = 0; r->cs = 0x33; r->ss = 0x2b;
         cur->mask |= act.mask; if (!(act.flags & 0x40000000)) cur->mask |= SIGBIT(s);
         cur->mask &= ~(SIGBIT(SIGKILL) | SIGBIT(SIGSTOP)); if (act.flags & 0x80000000) a->h = 0;
     }
@@ -61,7 +61,7 @@ void sig_deliver(Regs *r, bool sys) {
 }
 i64 sig_return(Regs *r) {
     Uc u; u64 sp = r->rsp; if (GET(u, sp)) { proc_exit(SIGSEGV, true); } Sc *c = &u.sc;
-    r->r8 = c->r8; r->r9 = c->r9; r->r10 = c->r10; r->r11 = c->r11; r->r12 = c->r12; r->r13 = c->r13; r->r14 = c->r14; r->r15 = c->r15; r->rdi = c->rdi; r->rsi = c->rsi; r->rbp = c->rbp; r->rbx = c->rbx; r->rdx = c->rdx; r->rax = c->rax; r->rcx = c->rcx; r->rsp = c->rsp; r->rip = c->rip; r->flags = (c->eflags & 0x40dd5) | 0x202; r->no = 0;
+    r->r8 = c->r8; r->r9 = c->r9; r->r10 = c->r10; r->r11 = c->r11; r->r12 = c->r12; r->r13 = c->r13; r->r14 = c->r14; r->r15 = c->r15; r->rdi = c->rdi; r->rsi = c->rsi; r->rbp = c->rbp; r->rbx = c->rbx; r->rdx = c->rdx; r->rax = c->rax; r->rcx = c->rcx; r->rsp = c->rsp; r->rip = c->rip; r->flags = (c->eflags & 0x40dd5) | 0x202; r->no = 0; r->cs = c->cs == 0x23 ? 0x23 : 0x33; r->ss = 0x2b;      /* back into 32-bit code, if it came from there */
     if (r->rip >= USER_END) proc_exit(SIGSEGV, true);
     cur->mask = u.mask & ~(SIGBIT(SIGKILL) | SIGBIT(SIGSTOP)); cur->altsp = u.ss_sp; cur->altsz = u.ss_flags & 2 ? 0 : u.ss_size;
     if (c->fpstate) { if (!copy_in(cur->fpu, (void *)c->fpstate, fpu_size)) { u32 *sw = (u32 *)((u8 *)cur->fpu + 464); memset(sw, 0, 48); *(u32 *)((u8 *)cur->fpu + 24) &= 0xffff; if (fpu_size > 512) { u64 *h = (u64 *)((u8 *)cur->fpu + 512); h[0] &= 7 | 0xe0; memset(h + 1, 0, 56); } fpu_load(cur); } }

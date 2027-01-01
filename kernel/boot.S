@@ -139,7 +139,7 @@ sys_entry:
     swapgs
     movq %rsp, %gs:8
     movq %gs:0, %rsp
-    pushq $0x23; pushq %gs:8; pushq %r11; pushq $0x2b; pushq %rcx; pushq $0; pushq $256
+    pushq $0x2b; pushq %gs:8; pushq %r11; pushq $0x33; pushq %rcx; pushq $0; pushq $256
     PUSHR
     movq %rsp, %rdi
     call sys_c                  /* 0: the quick way back is safe */

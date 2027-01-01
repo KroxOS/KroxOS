@@ -54,10 +54,10 @@ i64 do_exec(const char *path, char **argv, char **envp, Regs *r) {
     for (int i = 0; i < p->fd->n; i++) if (p->fd->f[i] && p->fd->cloexec[i]) { if (p->fd->ref > 1) { Fdt *nf = fdt_copy(p->fd); fdt_put(p->fd); p->fd = nf; } fd_close(i); }
     if (p->sh->ref > 1) { Sighand *s = kmalloc(sizeof *s); *s = *p->sh; s->ref = 1; p->sh->ref--; p->sh = s; }
     for (int i = 1; i < 65; i++) if (p->sh->a[i].h != 1) p->sh->a[i] = (Sigact){ 0 };
-    cur->altsz = 0; cur->clear_tid = 0; cur->robust = 0; cur->fs = cur->gs = 0; wrmsr(0xc0000100, 0); wrmsr(0xc0000102, 0);
+    cur->altsz = 0; cur->clear_tid = 0; cur->robust = 0; seg_reset(); cur->fs = cur->gs = 0; wrmsr(0xc0000100, 0); wrmsr(0xc0000102, 0);
     memset(cur->fpu, 0, fpu_size); *(u16 *)cur->fpu = 0x37f; *(u32 *)((u8 *)cur->fpu + 24) = 0x1f80; fpu_load(cur);
     { const char *b = strrchr(path, '/'); b = b ? b + 1 : path; memset(p->comm, 0, 16); memcpy(p->comm, b, MIN(strlen(b), 15ul)); memcpy(cur->comm, p->comm, 16); char buf[512]; char *fp = node_path(n, buf, sizeof buf); kfree(p->exe); p->exe = kstrdup(fp ? fp : name); p->execed = true; p->keep = false; if (p->euid) p->caps = false;      /* the power of root ends with the program that was given it */ }
-    memset(r, 0, sizeof *r); r->rip = (u64)go; r->rsp = sp; r->cs = 0x2b; r->ss = 0x23; r->flags = 0x202; e = 0; goto out;
+    memset(r, 0, sizeof *r); r->rip = (u64)go; r->rsp = sp; r->cs = 0x33; r->ss = 0x2b; r->flags = 0x202; e = 0; goto out;
 dead2: kfree(pt);
 dead: proc_exit(SIGKILL, true);
 out: if (n) node_put(n); kfree(name); for (int i = 0; i < nx; i++) kfree(extra[i]); return e;

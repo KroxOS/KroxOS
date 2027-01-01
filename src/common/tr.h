@@ -50,7 +50,7 @@ static const char *const krox_words[][2] = {
     { "\r\n\033[90mFinished%s. Press Enter to close.\033[0m\r\n", "\r\n\033[90mBitti%s. Kapatmak için Enter'a bas.\033[0m\r\n" }, { " with an error", ", ama hata verdi" },
     /* .exe */
     { "Opening %s", "%s açılıyor" }, { "%s cannot be opened", "%s açılamıyor" }, { "%s did not start", "%s başlamadı" }, { "The terminal did not start", "Terminal başlamadı" },
-    { "It is a 32-bit program. The Krox kernel runs 64-bit programs so far. Start KroxOS with the other line of the start menu and it opens there.", "Bu 32-bit bir program. Krox çekirdeği şimdilik 64-bit programları çalıştırıyor. KroxOS'u açılış menüsündeki diğer satırla başlatırsan orada açılır." },
+    { "The parts for 32-bit programs are not ready on this disk yet. Open the daily KroxOS once and leave it on for a minute or two: it gets them ready by itself.", "32-bit programların parçaları bu diskte henüz hazır değil. Günlük KroxOS'u bir kere açıp bir iki dakika açık bırak: kendiliğinden hazırlar." },
     { "It is made for ARM computers. Look for the x64 or 64-bit version on the maker's site.", "ARM bilgisayarlar için yapılmış. Yapanın sitesinde x64 ya da 64-bit sürümünü ara." },
     { "It is a program for MS-DOS or very old Windows (16-bit). KroxOS runs 32-bit and 64-bit Windows programs.", "MS-DOS ya da çok eski Windows (16-bit) programı. KroxOS 32-bit ve 64-bit Windows programlarını çalıştırır." },
     { "This is a part of another program, not a program itself. Look for a different .exe in the same folder.", "Bu başka bir programın parçası, kendisi program değil. Aynı klasörde başka bir .exe ara." },
