@@ -49,7 +49,7 @@ static inline void ldel(List *x) { x->n->p = x->p; x->p->n = x->n; x->n = x->p =
 
 /* ---- memory ---- */
 void pmm_init(u64 mb); u64 palloc(void); u64 pallocz(void); void pref(u64 p); void pput(u64 p); u32 pcount(u64 p); u64 pcontig(u32 n); void pmm_give(u64 p, u64 len); bool mem_want(u64 pages);
-void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); void img_fetch(u64 no, u64 lo, u64 hi); void disk_irq(int n); extern u32 disk_pci; bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
+void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); void img_fetch(u64 no, u64 lo, u64 hi); void disk_irq(int n); extern u32 disk_pci, usb_pci; bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
 extern u64 mem_total, mem_free; void *kmalloc(size_t); void *kzalloc(size_t); void kfree(void *); void *krealloc(void *, size_t); size_t ksize(void *);
 struct Node; struct File;
 typedef struct { u64 a, e; u32 prot, flags; struct Node *n; u64 off; u64 phys; } Vma;   /* phys: device memory */

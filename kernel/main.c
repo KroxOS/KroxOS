@@ -57,16 +57,17 @@ static i64 set_area(u64 u) {
     if (!(!d.base && !d.limit && (d.fl & 0x3f) == 0x28)) e = (d.limit & 0xffff) | (u64)(d.base & 0xffffff) << 16 | (u64)((d.fl & 32 ? 0x70u : 0xf0u) | c << 2 | (d.fl & 8 ? 0u : 2u) | 1u) << 40 | (u64)(d.limit >> 16 & 15) << 48 | (u64)(d.fl >> 6 & 1) << 52 | (u64)(d.fl & 1) << 54 | (u64)(d.fl >> 4 & 1) << 55 | (u64)(d.base >> 24) << 56;
     u64 fs = rdmsr(0xc0000100); cur->tls[i] = e; cur->gs = rdmsr(0xc0000102); cur->wow = true; seg_save(cur); seg_load(cur); wrmsr(0xc0000100, cur->sel[2] == d.no * 8 + 3 ? d.base : fs); wrmsr(0xc0000102, cur->gs); return 0;
 }
-void net_irq(int);
+void net_irq(int); void usb_irq(int); bool msi_to(u32 *dest); bool msi_to(u32 *dest) { if (!la) return false; *dest = LA(0x20) >> 24; return true; }      /* where a device sends its interrupt straight to the processor */
 void pic_open(int n) { if (n >= 8) outb(0xa1, inb(0xa1) & (u8)~(1 << (n - 8))); else outb(0x21, inb(0x21) & (u8)~(1 << n)); }
 static void eoi(u64 n) { if (n >= 40) outb(0xa0, 0x20); outb(0x20, 0x20); }
 void trap_c(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
     if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
-        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
+        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { LA(0xb0) = 0; tick(r); if (user && resched) schedule(); return; }
+    if (n == 0x41) { LA(0xb0) = 0; usb_irq(-1); if (user && resched) schedule(); return; }
     if (n == 0xff) return; if (n == 0x80 && user) { r->rax = (u64)((u32)r->rax == 243 ? set_area((u32)r->rbx) : -ENOSYS); return; }      /* the one old call Wine makes from 64-bit code */
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
     if (n == 14 && a < USER_END && cur && cur->p->mm) {
@@ -105,7 +106,7 @@ void kmain(u32 mb) {
     }
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); clock_init();
     kprintf("\033[1;31mKrox\033[0m kernel 1.3, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

@@ -8,7 +8,7 @@ Açılış menüsünde iki yol var, ikisi de aynı masaüstünü ve aynı dosyal
 |---|---|---|
 | Çekirdek | Linux (Ubuntu 24.04 tabanı) | Bizim yazdığımız, içinde Linux kodu yok |
 | .exe | 32 ve 64-bit, Wine ile | 32 ve 64-bit, Wine ile |
-| Gerçek bilgisayar sürücüleri | Linux'takiler | Çok az: Wi-Fi, USB ve ekran kartı sürücüsü yok |
+| Gerçek bilgisayar sürücüleri | Linux'takiler | Az: USB klavye ve fare var; Wi-Fi, USB bellek ve ekran kartı sürücüsü yok |
 | İşlemci çekirdeği | Hepsi | Bir |
 
 Pencere yöneticisi, çubuk, animasyonlar, Dosyalar, Terminal, Ayarlar, Editör, Görevler ve uygulama kalkanı bu depodaki C kodudur. Linux, Wine, Brave, DXVK, VKD3D ve Ubuntu paketleri bizim değildir, kendi lisanslarıyla gelir.

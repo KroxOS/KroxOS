@@ -75,7 +75,7 @@ static void pci_scan(u32 bus, int depth) {
             if ((id & 0xffff) == 0x1af4 && id >> 16 == 0x1000) have = v_init(bar);
             else if (id == 0x100e8086 || id == 0x100f8086 || id == 0x10d38086 || id == 0x10ea8086 || id == 0x15028086 || id == 0x15038086) have = e_init(b64);
             if (have) irq = (int)(pr(at, 0x3c) & 0xff);
-        } else if (at != disk_pci) pw(at, 4, (pr(at, 4) & 0xffff) | 1u << 10);                            /* no driver: its interrupt line stays quiet */
+        } else if (at != disk_pci && at != usb_pci) pw(at, 4, (pr(at, 4) & 0xffff) | 1u << 10);                            /* no driver: its interrupt line stays quiet */
         if (!fn && !(hdr & 0x80)) break;
     }
 }

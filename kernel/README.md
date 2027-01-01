@@ -18,9 +18,10 @@ needed; pages nobody uses are dropped when memory is short, and read again later
 | sound.c | sound (Intel HDA), and mixing several programs |
 | box.c, ghost.c | limits and rights of an app, and apps that leave no trace |
 | net.c | network cards (virtio, Intel e1000/e1000e), ARP, IP, UDP, TCP, DHCP |
+| usb.c | USB 3 controllers (xHCI): keyboards, mice, tablets, hubs, plugging in and out |
 | procfs.c, sys.c | /proc, and the table of calls |
 
-Missing: Wi-Fi, IPv6, microphone, USB devices, graphics cards, more than one processor, native 32-bit Linux programs, disks other than the two kinds above.
+Missing: Wi-Fi, IPv6, microphone, USB sticks and other USB devices than keyboards, mice and hubs, USB controllers older than xHCI, graphics cards, more than one processor, native 32-bit Linux programs, disks other than the two kinds above.
 
 Build: `make kernel`, then `image/42-kernel-image.sh` packs the system for it.
 
