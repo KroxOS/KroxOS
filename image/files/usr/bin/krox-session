@@ -1,6 +1,7 @@
 #!/bin/sh
 # The session: krox-guard keeps the window manager, the bar and the animations alive.
 export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24 GTK_A11Y=none NO_AT_BRIDGE=1 GTK_THEME=Adwaita:dark
+rm -f "$HOME"/.config/BraveSoftware/Brave-Browser/Singleton*        # a lock from the other kernel or from before the plug was pulled: nothing runs yet
 krox-box session >/dev/null 2>&1                                   # a group for each app, so the kernel can stop or limit it
 renice -n -10 -p "$(pgrep -x Xorg | head -1)" >/dev/null 2>&1        # the screen before everything that works behind it
 # the guard is looked after too: if it falls, the next one takes over what still runs
