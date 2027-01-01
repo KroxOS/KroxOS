@@ -1,8 +1,8 @@
 #!/bin/bash
 # On a KroxOS that runs from a USB stick, in its Terminal:
-#   curl -fsSL https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update/usb.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/KroxOS/KroxOS/update/usb.sh | bash
 # Brings the stick to the newest version and makes it keep your files. Only the stick KroxOS was started from is written.
-set -u; export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; url=${KROX_UPDATE_URL:-https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update}; C=/run/krox/cd
+set -u; export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; url=${KROX_UPDATE_URL:-https://raw.githubusercontent.com/KroxOS/KroxOS/update}; C=/run/krox/cd
 main() {
     [ "$(stat -f -c %T $C 2>/dev/null)" = msdos ] && [ -f $C/live/filesystem.squashfs ] || { echo "Bu KroxOS bir USB bellekten çalışmıyor. Kuruluysa Ayarlar > Güncelleme yeter."; exit 1; }
     [ -f /run/krox/disk/krox/usb ] && { echo "Bu USB zaten saklıyor. Ayarlar > Güncelleme yeter."; exit 0; }
