@@ -1,7 +1,7 @@
-version=1.1
+version=1.2
 base=0.4
-file=krox-1.1.tar.zst
-size=4580138
-sha256=e9cf86358e0d72944c7907490af3ba8c3a07b479b323b086653a4c92b573dee1
-tr=KroxOS 1.1: kendi çekirdeğimiz Krox artık dosyalarını saklıyor ve iki çekirdek aynı dosyaları görüyor; Krox'ta da ses, Zaman Makinesi, güncelleme ve bütün küçük komutlar var. Hayalet artık her programla açılır, kaldırılan uygulamanın izni de gider.
-en=KroxOS 1.1: our own Krox kernel now keeps your files, and both kernels see the same ones; time machine, updates, sound and all the small commands work on Krox too. A ghost now opens with every program, and the rights of a removed app go with it.
+file=krox-1.2.tar.zst
+size=4586335
+sha256=c80ec8c4ac5a50ffbfabe09a2b3228fc7fdead6f957a7b272bb1f19c371ccb58
+tr=KroxOS 1.2: 32-bit .exe programlar ve kurulum sihirbazları artık kendi çekirdeğimiz Krox'ta da açılıyor. Güncellemeden sonra günlük KroxOS'u bir kere açıp bir iki dakika bekle, parçaları kendisi hazırlar (diskte 1,6 GB). Kurduğun Windows programları arama kutusundan artık gerçekten açılıyor.
+en=KroxOS 1.2: 32-bit .exe programs and installers now open on our own Krox kernel too. After the update start the daily KroxOS once and give it a minute or two, it gets the parts ready by itself (1.6 GB on the disk). Windows programs you installed now really open from the search box.

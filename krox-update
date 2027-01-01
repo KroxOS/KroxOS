@@ -65,9 +65,12 @@ back) # to the version before, at the next start
     [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; sync ;;
 started) # the desktop stands: this version is good, and so is the state it stands on
     [ -d "$U" ] || [ -d "$U/../time" ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
-    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync ;;
+    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync
+    [ "$(uname -s)" = Krox ] || { setsid nice -n 19 krox-share "$disk" </dev/null >/dev/null 2>&1 & } ;;
 watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
     sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; grep -q "taken over" /run/krox/merge 2>/dev/null && krox-say "Krox'ta yaptıkların burada" "Dosyaların iki çekirdekte de aynı"; }
+    # krox-share works in the background the first time; the person is told when our own kernel has what it needs
+    [ "$(uname -s)" = Krox ] || [ ! -d "$disk/krox" ] || [ -f "$disk/krox/win/.version" ] || (for _ in $(seq 360); do sleep 5; [ -f "$disk/krox/win/.version" ] && { krox-say "32-bit .exe'ler Krox'ta da hazır" "Krox çekirdeğini açtığında artık çalışırlar"; break; }; done) &
     if [ -f "$S/index" ]; then # fetched on our own kernel
         r=$(KROX_UPDATE_URL="file://$S" "$0" install | tail -1); rm -rf "${S:?}"; [ "$r" = "S done" ] && newer "$(cat $U/current 2>/dev/null)" "$(have)" && krox-say "Güncelleme hazır: KroxOS $(cat $U/current)" "Yeniden başlatınca iki çekirdekte de yeni sürüm açılır" "Yeniden başlat" "systemctl reboot"; fi
     while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
