@@ -15,6 +15,6 @@ main() {
     for x in live/krox.squashfs live/initrd-krox.img krox/kernel krox/extra.img boot/grub/grub.cfg; do sudo cp "s/$x" "$C/$x.new" && sync && cmp -s "s/$x" "$C/$x.new" || { echo "USB'ye yazılamadı: $x"; exit 1; }; done     # all of them beside first
     for x in live/krox.squashfs live/initrd-krox.img krox/kernel krox/extra.img boot/grub/grub.cfg; do sudo mv -f "$C/$x.new" "$C/$x"; done; sync; echo "KroxOS $(sed -n 's/^version=//p' usb.index) USB'de."
     echo "Dosyaların için yer açılıyor (en çok 4 GB, belleğine göre 5-15 dakika). USB'yi çıkarma."; r=; while read -r a b; do case $a in P) printf '\r  %%%s ' "$b" ;; S|E) r=$a$b ;; esac; done < <(sudo bash s/krox-usb keep); echo
-    case $r in Sdone) echo "Bitti. Yeniden başlat, USB'yi seç: bundan sonra yaptıkların silinmez." ;; Eroom) echo "1.3 hazır ama USB'de dosyaların için yer yok (en az 2 GB boş olmalı)." ;; *) echo "Yeni sürüm hazır ama yer açılamadı ($r). Yeniden başlatıp Ayarlar > Depolama'dan dene." ;; esac
+    case $r in Sdone) echo "Bitti. Yeniden başlat, USB'yi seç: bundan sonra yaptıkların silinmez." ;; Eroom) echo "Yeni sürüm hazır ama USB'de dosyaların için yer yok (en az 2 GB boş olmalı)." ;; *) echo "Yeni sürüm hazır ama yer açılamadı ($r). Yeniden başlatıp Ayarlar > Depolama'dan dene." ;; esac
 }
 main
