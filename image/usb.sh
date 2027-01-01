@@ -6,3 +6,4 @@ mkdir -p "$O/live" "$O/krox" "$O/boot/grub" "$W/p" "$W/i/scripts"; tar -P -I zst
 cp files/etc/initramfs-tools/scripts/krox "$W/i/scripts/"; (cd "$W/i"; find . | sort | cpio -o -H newc -R 0:0 --quiet) > "$O/live/initrd-krox.img"
 L="$W/p/root"; mkdir -p "$L/home/krox"; cp files/etc/skel/.bash* "$L/home/krox/"; : > "$L/home/krox/.hushlogin"; chown -R 0:0 "$L"; chown -R 1000:1000 "$L/home/krox"; chmod 750 "$L/home/krox"
 rm -f "$O/live/krox.squashfs"; mksquashfs "$L" "$O/live/krox.squashfs" -noappend -quiet -no-progress -comp zstd; cp grub-usb.cfg "$O/boot/grub/grub.cfg"
+cp files/usr/bin/krox-usb "$O/krox-usb"
