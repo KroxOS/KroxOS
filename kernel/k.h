@@ -66,6 +66,12 @@ int copy_in(void *k, const void *u, size_t n); int copy_out(void *u, const void 
 #define PUT(u, k) copy_out((void *)(u), &(k), sizeof(k))
 bool user_ok(const void *, size_t);
 
+/* ---- processors (smp.c) ---- */
+enum { NCPU = 16 }; typedef struct __attribute__((packed)) { u32 z; u64 rsp0, rsp1, rsp2, z1, ist[7], z2; u16 z3, io; } Tss;
+typedef struct Cpu { u64 kstack, ustack; u32 idx; volatile u32 held; /* boot.S knows these places */ u32 apic; volatile u32 flush, on, idle; struct Thread *cur; volatile bool resched; bool arm; u64 armed, slice_end, idle_ksp, active, last, tut, tst, tidle; u64 gdt[16]; Tss tss; u8 ist[4096] __attribute__((aligned(16))); } Cpu;
+extern Cpu cpus[NCPU]; extern int ncpu; extern volatile bool smp; static inline u32 me(void) { u32 v; __asm__ volatile("movl %%gs:16,%0" : "=r"(v)); return v; }
+void klock(void); void kunlock(void); void kshare(void); void shoot(Mm *); void poke(struct Thread *); void poke_all(void); bool cpu_offer(struct Thread *t, int lvl); i64 ucas(u64 a, u32 old, u32 new_);      /* 1 changed, 0 it was something else, -14 */ void smp_init(int most);
+
 /* ---- threads and processes ---- */
 typedef struct { u64 r15, r14, r13, r12, rbp, rbx, r11, r10, r9, r8, rax, rcx, rdx, rsi, rdi, no, err, rip, cs, flags, rsp, ss; } Regs;
 typedef struct Wq { List l; } Wq;

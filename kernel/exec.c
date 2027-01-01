@@ -38,7 +38,7 @@ i64 do_exec(const char *path, char **argv, char **envp, Regs *r) {
     { Ph ph[32]; inter[0] = 0; if (h.phn > 32 || node_read(n, ph, h.phn * sizeof(Ph), h.phoff, false) < 0) { e = -ENOEXEC; goto out; } for (int i = 0; i < h.phn; i++) if (ph[i].type == 3 && ph[i].fsz < 256) { node_read(n, inter, ph[i].fsz, ph[i].off, false); inter[ph[i].fsz] = 0; } }
     Node *in = NULL; Eh ih; if (inter[0]) { e = walk(-100, inter, true, &in, NULL, NULL); if (e) goto out; if (node_read(in, &ih, sizeof ih, 0, false) != sizeof ih) { node_put(in); e = -ENOEXEC; goto out; } }
     /* past here the old program is gone: other threads end first */
-    Proc *p = cur->p; if (p->nthreads > 1) { EACH(i, &p->threads) { Thread *t = OF(i, Thread, inproc); if (t != cur) { t->killed = true; if (t->state == T_STOP) t->state = T_SLEEP; wake_t(t); } } while (p->nthreads > 1) yield(); ldel(&cur->hash); cur->tid = p->pid; extern void rehash(Thread *); rehash(cur); }
+    Proc *p = cur->p; if (p->nthreads > 1) { EACH(i, &p->threads) { Thread *t = OF(i, Thread, inproc); if (t != cur) { t->killed = true; if (t->state == T_STOP) t->state = T_SLEEP; wake_t(t); poke(t); } } while (p->nthreads > 1) yield(); ldel(&cur->hash); cur->tid = p->pid; extern void rehash(Thread *); rehash(cur); }
     Mm *m = mm_new(), *old = p->mm; p->mm = m; mm_use(m); vfork_done(cur); mm_put(old);
     u64 phva = 0, end = 0, base = 0, x1 = 0, x2 = 0, ibase = 0; u64 slide = (rnd() & 0xffffff) * PG; m->hint = 0x7f0000000000 + slide; m->stack_lo = 0x7ffffff00000 - (64ul << 20);
     mm_map(m, 0x7ffffff00000 - 0x21000, 0x21000, PROT_R | PROT_W, MAP_PRIVATE | MAP_FIXED | MAP_GROWSDOWN, NULL, 0, 0);
