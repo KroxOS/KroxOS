@@ -33,7 +33,7 @@ t = tarfile.open(os.path.join(here, 'ek.tar.gz')); ek = {m.name[2:] if m.name.st
 total = sum(x[1] for x in want.values()); done = 0; tmp = OUT + '.yarim'
 with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for name in sorted(want, key=lambda n: (n.count('/'), n)):
-        sha, size = want[name]; h = hashlib.sha256(); i = zipfile.ZipInfo(name, (2027, 1, 1, 18, 0, 0)); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; i.file_size = size; i._compresslevel = i.compress_level = 9
+        sha, size = want[name]; h = hashlib.sha256(); i = zipfile.ZipInfo(name, (2027, 1, 1, 18, 0, 0)); i.compress_type = zipfile.ZIP_DEFLATED; i.external_attr = 0o644 << 16; i.file_size = size; [setattr(i, k, 9) for k in ('_compresslevel', 'compress_level') if k in zipfile.ZipInfo.__slots__]
         if name in ek: src = t.extractfile(ek[name])
         elif name in where and where[name][1] == size: f.seek(where[name][0] * 2048); src = f
         else: sys.exit('Eksik dosya: ' + name)
