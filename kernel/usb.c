@@ -8,7 +8,7 @@ typedef struct { u16 off; u8 size, rid, kind; u16 n, use; bool sgn; i32 lo, hi; 
 typedef struct { u8 id; bool on, hub, ids; Ring r; u8 *buf; u32 mps; Fld f[NFLD]; int nf; u8 down[32]; u16 media; } Ep;
 typedef struct Dev { bool used, gone; u8 slot, speed, rootport, depth, port, hubports; u32 route; struct Dev *up; u8 ttslot, ttport; Ring e0; u64 ctx, in; Ep ep[NEPS]; int nep; u16 vid, pid; u8 cls; u32 kids; bool msd; u8 net; /* 1 RNDIS, 2 CDC ethernet */ u8 bi, bo; u32 bm; Ring ri, ro; } Dev;
 u32 usb_pci; static Dev dev[NDEV + 1]; static u8 *cap; static volatile u32 *op, *db; static volatile u32 *ir; static u64 *dcbaa; static Ring cr; static Trb *er; static u32 ei, ecy = 1, csz, nports; static int irq = -1; static bool live, busy;
-static volatile u32 cmd_code, cmd_slot, ctl_code, ctl_left; static u8 ctl_slot; static u64 portmask[4]; static u8 *cb; static u32 hubwork;
+static volatile u32 cmd_code, cmd_slot, ctl_code, ctl_left; static u8 ctl_slot; static u64 portmask[4]; static u8 *cb; static u32 hubwork, cfg0;
 static void pr_w(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); } static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
 static void nap(u32 ms) { u64 e = rdtsc() + tsc_khz * ms; while (rdtsc() < e) __asm__ volatile("pause"); }
 static void ring_new(Ring *r) { if (!r->t) r->t = P2V(pallocz()); else memset(r->t, 0, PG); r->i = 0; r->cy = 1; }
@@ -68,7 +68,7 @@ static Dev *nd; static bool nd_any; static u8 *nrx[NRX]; static u32 nrx_i;
 static void nd_ask(u32 i) { push(&nd->ri, V2P(nrx[i]), PG, 1u << 10 | 1 << 5 | 1 << 2); }
 static void nd_in(u32 n) {
     u8 *b = nrx[nrx_i]; if (nd->net == 2) net_usb_in(b, n); else for (u32 o = 0; o + 44 <= n;) { u32 h[4]; memcpy(h, b + o, 16); if (h[0] != 1 || h[1] < 44 || h[1] > n - o || h[2] > h[1] || h[3] > h[1] - 8 - MIN(h[2], h[1] - 8)) break; net_usb_in(b + o + 8 + h[2], h[3]); o += h[1]; }
-    nd_ask(nrx_i); nrx_i = (nrx_i + 1) % NRX;
+    nd_ask(nrx_i); nrx_i = (nrx_i + 1) % NRX; ding(nd->slot, nd->bi);      /* it stops when it has used them all up */
 }
 void usb_net_go(void) { if (nd) ding(nd->slot, nd->bo); }
 void usb_net_send(u8 *f, u32 n) {
@@ -83,7 +83,7 @@ static void events(void) {
         __asm__ volatile("" ::: "memory"); Trb t = er[ei]; if (++ei == RN) { ei = 0; ecy ^= 1; } any = true; u32 ty = t.c >> 10 & 63, slot = t.c >> 24, code = t.s >> 24;
         if (ty == 33) { cmd_slot = slot; cmd_code = code; }
         else if (ty == 34) { u32 p = (u32)t.p >> 24; portmask[p / 64] |= 1ul << p % 64; }
-        else if (ty == 32 && slot && slot <= NDEV) { u32 id = t.c >> 16 & 31; if (id == 1) { if (slot == ctl_slot) { ctl_left = t.s & 0xffffff; ctl_code = code; } continue; }
+        else if (ty == 32 && slot && slot <= NDEV) { u32 id = t.c >> 16 & 31; if (id == 1) { if (slot == ctl_slot) { if (code == 13) ctl_left = t.s & 0xffffff; else ctl_code = code; } continue; }
             Dev *d = &dev[slot]; if (d->msd && (id == d->bi || id == d->bo)) { if (d == sd) { if (code != 1 && code != 13) sd_ev = -1; else if (sd_data) { sd_data = false; sd_slip(); } else if (id == d->bi) sd_ev = 1; } continue; } if (d->net && (id == d->bi || id == d->bo)) { if (d == nd) { if (id == d->bo) { if (!(t.s & 0xffffff) || code != 1) net_usb_sent(); } else if (code == 1 || code == 13) nd_in(PG - MIN(t.s & 0xffffff, (u32)PG)); else nd = NULL; nd_any = true; } continue; }
             for (int i = 0; i < d->nep; i++) { Ep *e = &d->ep[i]; if (e->id != id || !e->on) continue; u32 max = MIN(e->mps, (u32)RBUF), left = t.s & 0xffffff;
                 if (code == 1 || code == 13) { if (e->hub) hubwork |= 1u << slot % 32; else hid_report(e, e->buf, max - MIN(left, max)); ask(d, e); } else e->on = false; } }      /* unplugged, or broken: the port says the rest */
@@ -92,10 +92,10 @@ static void events(void) {
 }
 static u32 cmd(u64 p, u32 s, u32 c) { cmd_code = 0; push(&cr, p, s, c); ding(0, 0); u64 e = rdtsc() + tsc_khz * 1000; while (!cmd_code && rdtsc() < e) { events(); __asm__ volatile("pause"); } return cmd_code; }
 static int ctl(Dev *d, u32 type, u32 req, u32 val, u32 idx, u32 len) {          /* the answer, or what is sent, is in cb; -1, or how much came */
-    ctl_slot = d->slot; ctl_code = 0; push(&d->e0, type | req << 8 | val << 16 | (u64)(idx | len << 16) << 32, 8, 2u << 10 | 1 << 6 | (len ? type & 0x80 ? 3u : 2u : 0u) << 16);
+    ctl_slot = d->slot; ctl_code = ctl_left = 0; push(&d->e0, type | req << 8 | val << 16 | (u64)(idx | len << 16) << 32, 8, 2u << 10 | 1 << 6 | (len ? type & 0x80 ? 3u : 2u : 0u) << 16);
     if (len) push(&d->e0, V2P(cb), len, 3u << 10 | 1 << 2 | (type & 0x80 ? 1u : 0u) << 16 | (type & 0x80 ? 1 << 5 : 0)); push(&d->e0, 0, 0, 4u << 10 | 1 << 5 | (len && type & 0x80 ? 0u : 1u) << 16); ding(d->slot, 1);
-    u32 got = len; u64 e = rdtsc() + tsc_khz * 500; for (;;) { events(); if (ctl_code == 13 && len) { got = len - MIN(ctl_left, len); len = 0; ctl_code = 0; } else if (ctl_code) break; if (rdtsc() > e) return -1; __asm__ volatile("pause"); }
-    if (ctl_code == 1) return (int)got;
+    u64 e = rdtsc() + tsc_khz * 500; while (events(), !ctl_code) { if (rdtsc() > e) return -1; __asm__ volatile("pause"); }
+    if (ctl_code == 1) return (int)(len - MIN(ctl_left, len));
     if (ctl_code == 6) { cmd(0, 0, 14u << 10 | 1 << 16 | (u32)d->slot << 24); ring_new(&d->e0); cmd(V2P(d->e0.t) | 1, 0, 16u << 10 | 1 << 16 | (u32)d->slot << 24); }       /* it said no; that is an answer */
     return -1;
 }
@@ -113,7 +113,7 @@ static int rndis(Dev *d, u8 no, u32 *m, u32 want) {          /* one order and it
 }
 static void net_start(Dev *d, u8 no, u8 dat, u8 alt, u8 smac) {
     u8 m[6]; bool ok = false; if (alt) ctl(d, 1, 11, alt, dat, 0);
-    if (d->net == 1) { u32 a[6] = { 2, 24, 1, 1, 0, PG }, q[7] = { 4, 28, 2, 0x01010101, 0, 20, 0 }, f[8] = { 5, 32, 3, 0x0001010e, 4, 20, 0, 0xb }; int n; if (rndis(d, no, a, 2) > 0 && (n = rndis(d, no, q, 4)) >= 30) { u32 len, off; memcpy(&len, cb + 16, 4); memcpy(&off, cb + 20, 4); if (len == 6 && off <= 1000 && 8 + off + 6 <= (u32)n) { memcpy(m, cb + 8 + off, 6); ok = rndis(d, no, f, 5) > 0; } } }
+    if (d->net == 1) { u32 a[6] = { 2, 24, 1, 1, 0, PG }, q[19] = { 4, 76, 2, 0x01010101, 48, 20, 0 } /* with room for the answer, as others do */, f[8] = { 5, 32, 3, 0x0001010e, 4, 20, 0, 0xb }; int n; if (rndis(d, no, a, 2) > 0 && (n = rndis(d, no, q, 4)) >= 30) { u32 len, off; memcpy(&len, cb + 16, 4); memcpy(&off, cb + 20, 4); if (len == 6 && off <= 1000 && 8 + off + 6 <= (u32)n) { memcpy(m, cb + 8 + off, 6); ok = rndis(d, no, f, 5) > 0; } } }
     else { int n = ctl(d, 0x80, 6, 0x300 | smac, 0x409, 255); if (smac && n >= 26) { for (int i = 0; i < 12; i++) { u8 x = cb[2 + i * 2]; x = (u8)(x <= '9' ? x - '0' : (x | 32) - 'a' + 10); m[i / 2] = (u8)(i & 1 ? m[i / 2] << 4 | x : x); } ok = true; } ctl(d, 0x21, 0x43, 0xe, no, 0); }
     if (!ok || !net_usb_up(m)) { kprintf("USB: network %s\n", ok ? "not needed, there is a cable" : "did not start"); d->net = 0; return; }
     nd = d; nrx_i = 0; for (u32 i = 0; i < NRX; i++) { if (!nrx[i]) nrx[i] = P2V(pallocz()); nd_ask(i); } ding(d->slot, d->bi); kprintf("USB: network through %s\n", d->net == 1 ? "a phone (RNDIS)" : "CDC ethernet");
@@ -128,7 +128,9 @@ static void attach(Dev *up, u32 port, u32 speed) {
     int i = 0; while (cmd(d->in, 0, 11u << 10 | slot << 24) != 1) { if (++i == 2) goto bad; nap(50); } nap(5);
     if (ctl(d, 0x80, 6, 0x100, 0, 8) < 8) goto bad; u32 m = speed >= 4 ? 1u << cb[7] : cb[7]; if (m != mps && m >= 8 && m <= 512) { memset(ictx(d, 0), 0, csz); ictx(d, 0)[1] = 2; e[1] = 3 << 1 | 4 << 3 | m << 16; cmd(d->in, 0, 13u << 10 | slot << 24); }
     if (ctl(d, 0x80, 6, 0x100, 0, 18) < 18) goto bad; d->cls = cb[4]; d->vid = (u16)(cb[8] | cb[9] << 8); d->pid = (u16)(cb[10] | cb[11] << 8);
-    if (ctl(d, 0x80, 6, 0x200, 0, 9) < 9) goto bad; u32 tot = MIN((u32)(cb[2] | cb[3] << 8), 1024u); int got = ctl(d, 0x80, 6, 0x200, 0, tot); if (got < 9) goto bad; static u8 c[1024]; memcpy(c, cb, (size_t)got); if (ctl(d, 0, 9, c[5], 0, 0) < 0) goto bad;
+    u32 nc = cb[17], ci = cfg0 < nc ? cfg0 : 0;                  /* usbcfg=N at the start: begin with another way of working, to test */
+again:
+    if (ctl(d, 0x80, 6, 0x200 | ci, 0, 9) < 9) goto bad; u32 tot = MIN((u32)(cb[2] | cb[3] << 8), 1024u); int got = ctl(d, 0x80, 6, 0x200 | ci, 0, tot); if (got < 9) goto bad; static u8 c[1024]; memcpy(c, cb, (size_t)got);
     struct { u8 no, ep, ival, sub, proto; u16 mps, rl; bool hid; } f[NEPS]; int nf = 0; bool hid = false, hub = false, msd = false; u8 bi = 0, bo = 0, nk = 0, nctl = 0, ndat = 0, nalt = 0, nmac = 0; bool data = false; u32 bm = 0; u8 no = 0, sub = 0, proto = 0; u16 rl = 0;
     for (u32 o = 0; o + 2 <= (u32)got && c[o] >= 2 && o + c[o] <= (u32)got; o += c[o]) {
         if (c[o + 1] == 4 && c[o] >= 9) { no = c[o + 2]; hid = c[o + 5] == 3 && !c[o + 3]; hub = c[o + 5] == 9 && !c[o + 3]; msd = c[o + 5] == 8 && c[o + 6] == 6 && c[o + 7] == 0x50 && !c[o + 3] && !d->msd && !nk;
@@ -139,6 +141,7 @@ static void attach(Dev *up, u32 port, u32 speed) {
         if (c[o + 1] == 5 && c[o] >= 7 && (msd || data) && (c[o + 3] & 3) == 2) { u8 id = (u8)((c[o + 2] & 15) * 2 + (c[o + 2] >> 7)); if (c[o + 2] & 0x80) bi = id; else bo = id; bm = (c[o + 4] | c[o + 5] << 8) & 0x7ff; if (msd) d->msd = bi && bo; else if (bi && bo) d->net = nk; }
         if (c[o + 1] == 5 && c[o] >= 7 && (hid || hub) && c[o + 2] & 0x80 && (c[o + 3] & 3) == 3 && nf < NEPS) { f[nf].no = no; f[nf].ep = c[o + 2] & 15; f[nf].mps = (u16)((c[o + 4] | c[o + 5] << 8) & 0x7ff); f[nf].ival = c[o + 6]; f[nf].sub = sub; f[nf].proto = proto; f[nf].rl = rl; f[nf].hid = hid; nf++; hid = hub = false; }
     }
+    if (!nf && !d->msd && !d->net && ci + 1 < nc && !cfg0) { ci++; goto again; } if (ctl(d, 0, 9, c[5], 0, 0) < 0) goto bad;
     u32 add = 1, top = 1; memset(ictx(d, 0), 0, csz);
     for (i = 0; i < nf; i++) { Ep *p = &d->ep[d->nep]; if (f[i].hid) { if (f[i].sub == 1) ctl(d, 0x21, 11, 1, f[i].no, 0); ctl(d, 0x21, 10, 0, f[i].no, 0); int n = ctl(d, 0x81, 6, 0x2200, f[i].no, MIN(f[i].rl, 4096u)); if (n <= 0) continue; hid_read(p, cb, (u32)n); if (!p->nf) { memset(p, 0, sizeof *p); continue; } } else p->hub = true;
         p->id = (u8)(f[i].ep * 2 + 1); p->mps = f[i].mps; ring_new(&p->r); p->buf = P2V(pallocz()); d->nep++; add |= 1u << p->id; top = MAX(top, (u32)p->id); u32 iv = MAX(f[i].ival, 1); if (speed >= 3) iv = MIN(iv, 16u) - 1; else { u32 k = 3; while (k < 10 && 1u << (k + 1) <= iv * 8) k++; iv = k; }
@@ -224,4 +227,4 @@ static u32 find(u32 bus, int depth) {
 }
 static i64 g_usb(Node *n, char *b, size_t m) { (void)n; size_t o = 0; for (int i = 1; i <= NDEV && o < m; i++) if (dev[i].used) { int f = 0; for (int k = 0; k < dev[i].nep; k++) f += dev[i].ep[k].nf; o += (size_t)snprintf(b + o, m - o, "%d port %u%s speed %u %04x:%04x class %u %s\n", i, dev[i].port, dev[i].up ? " of a hub" : "", dev[i].speed, dev[i].vid, dev[i].pid, dev[i].cls, dev[i].hubports ? "hub" : dev[i].net ? "network" : dev[i].msd ? "stick" : f ? "input" : "-"); } return (i64)MIN(o, m); }
 void usb_start(void); void usb_init(void) { mkgen("/proc/krox-usb", g_usb); usb_start(); }
-void usb_start(void) { static bool once; if (once) return; once = true; if (!find(0, 0)) return; nap(20); for (u32 n = 1; n <= nports; n++) { u32 v = PORT(n); if (!(v & 1 << 9)) PORT(n) = (v & KEEP) | 1 << 9; } nap(100); for (u32 n = 1; n <= nports; n++) if (PORT(n) & 1) portmask[n / 64] |= 1ul << n % 64; work(); }
+void usb_start(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "usbcfg=", 7)) cfg0 = (u32)(o[7] - '0'); static bool once; if (once) return; once = true; if (!find(0, 0)) return; nap(20); for (u32 n = 1; n <= nports; n++) { u32 v = PORT(n); if (!(v & 1 << 9)) PORT(n) = (v & KEEP) | 1 << 9; } nap(100); for (u32 n = 1; n <= nports; n++) if (PORT(n) & 1) portmask[n / 64] |= 1ul << n % 64; work(); }
