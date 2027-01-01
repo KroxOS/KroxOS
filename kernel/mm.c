@@ -197,7 +197,7 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
     if (*p & 1) {
         if (!(*p & PTE_U)) { *p |= PTE_U; }
         if (write && !(*p & PTE_W)) { u64 old = ADDR(*p);
-            if (shared && !(*p & PTE_DEV) && v->n) { u64 now = node_page(v->n, (a - v->a + v->off) / PG, true); if (!now) return SIGBUS; if (now != old) { pref(now); pput(old); } *p = now | 7 | nx; }
+            if (shared && !(*p & PTE_DEV) && v->n) { u64 now = node_page(v->n, (a - v->a + v->off) / PG, true); if (!now) return SIGBUS; sv_mapped(v->n); if (now != old) { pref(now); pput(old); } *p = now | 7 | nx; }
             else if (shared || *p & PTE_DEV || pcount(old) == 1) *p |= PTE_W;
             else { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; u64 n = owned(palloc()); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); pput(old); *p = n | 7 | nx; } }
         inv(a); return 0;
@@ -209,6 +209,7 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
     if (may_sleep && node_img(v->n, idx) && !img_has(v->n->base + idx)) { /* from the disc: others run meanwhile, and then the program tries again */
         Node *n = node_get(v->n); img_fetch(n->base + idx, n->base, n->base + UP(n->basesz, PG) / PG); node_put(n); return 0; }
     u64 f = node_page(v->n, idx, shared && write);
+    if (shared && write) sv_mapped(v->n);
     if (write && !shared) { u64 n; if (f) { n = palloc(); memcpy(P2V(n), P2V(f), PG); } else n = pallocz(); *p = owned(n) | 7 | nx; m->rss++; return 0; }
     if (!f) { f = node_page(v->n, idx, true); if (!f) return SIGBUS; }
     pref(f); *p = f | 5 | nx | (shared && write ? PTE_W : 0) | (node_img(v->n, idx) ? PTE_IMG : 0); m->rss++;

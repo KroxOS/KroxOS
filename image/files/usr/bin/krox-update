@@ -43,15 +43,16 @@ install)
         cp "$a" "$b.new" && cmp -s "$a" "$b.new" || { echo "E room"; exit 1; }; sync; mv "$b.new" "$b"; done
     echo "$old" > $U/previous; echo 0 > $U/trial; touch $U/clean; rm -f $U/bad; echo "$V" > $U/current.new; sync; mv $U/current.new $U/current; sync
     for d in "$U"/[0-9]*; do case ${d##*/} in "$V"|"$old") ;; *) rm -rf "${d:?}" ;; esac; done
+    "$U/$V/root/usr/bin/krox-store" make "$disk" >/dev/null 2>&1       # the space in which our own kernel saves
     echo "P 100"; echo "S done" ;;
 back) # to the version before, at the next start
     [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" back
     [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; sync ;;
 started) # the desktop stands: this version is good, and so is the state it stands on
     [ -d "$U" ] || [ -d "$U/../time" ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
-    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || krox-snap auto >/dev/null 2>&1; fi; sync ;;
+    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync ;;
 watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
-    sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; }
+    sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; grep -q "taken over" /run/krox/merge 2>/dev/null && krox-say "Krox'ta yaptıkların burada" "Dosyaların iki çekirdekte de aynı"; }
     while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
 *) echo "usage: krox-update check | install | back" >&2; exit 2 ;;
 esac

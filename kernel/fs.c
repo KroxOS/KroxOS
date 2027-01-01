@@ -6,7 +6,7 @@ static Ts wall(void) { return ns_ts(boot_real + now_ns()); }
 Node *node_new(u32 mode) { Node *n = kzalloc(sizeof *n); n->ref = 1; n->mode = mode; n->nlink = 1; n->ino = next_ino++; n->at = n->mt = n->ct = wall(); li(&n->kids); wq_init(&n->wq); if ((mode & S_FMT) == S_DIR) n->nlink = 2; return n; }
 static void drop_pages(Node *n) { for (u64 i = 0; i < n->npages; i++) if (n->pages[i]) pput(n->pages[i]); kfree(n->pages); n->pages = NULL; n->npages = 0; }
 void unix_node_gone(Node *);
-void node_put(Node *n) { if (--n->ref > 0) return; if (n->under) { Node *u = n->under; n->under = NULL; node_put(u); } if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); wq_free(&n->wq); kfree(n); }
+void node_put(Node *n) { if (--n->ref > 0) return; if (n->save || n->base) { n->ref = 1; sv_free(n); n->ref = 0; } if (n->under) { Node *u = n->under; n->under = NULL; node_put(u); } if (n->ref < 0) panic("file %lu freed twice", n->ino); drop_pages(n); if ((n->mode & S_FMT) == S_FIFO || (n->mode & S_FMT) == S_SOCK) unix_node_gone(n); kfree(n->link); wq_free(&n->wq); kfree(n); }
 static u32 dh(Node *d, u32 h) { return (h ^ (u32)(d->ino * 2654435761u)) & 16383; }
 static Dent *dent(Node *d, const char *s, size_t n) { u32 h = hash_str(s, n); for (Dent *e = dhash[dh(d, h)]; e; e = e->hnext) if (e->dir == d && e->h == h && !strncmp(e->name, s, n) && !e->name[n]) return e; return NULL; }
 Node *dir_find(Node *d, const char *s, size_t n) { Dent *e = dent(d, s, n); if (e) { if (!e->n) return NULL; if (e->n->under) shade_fresh(e->n); return node_get(e->n); } if (d->under) return shade_find(d, s, n); return d->lookup ? d->lookup(d, s, n) : NULL; }
@@ -14,6 +14,8 @@ static Dent *dent_new(Node *d, const char *s, Node *n) { size_t l = strlen(s); D
 /* for ghost layers: no times change, and a real node keeps its real place */
 void dent_quiet(Node *d, const char *s, Node *n, bool through) { Dent *e = dent_new(d, s, n); e->through = through; if (through) return; if ((n->mode & S_FMT) == S_DIR) { n->parent = d; d->nlink++; } n->dent = e; }
 void dent_drop(Dent *e) { u32 b = dh(e->dir, e->h); for (Dent **p = &dhash[b]; *p; p = &(*p)->hnext) if (*p == e) { *p = e->hnext; break; } ldel(&e->sib); if (e->n) { if (!e->through) { if ((e->n->mode & S_FMT) == S_DIR) e->n->parent = NULL; if (e->n->dent == e) e->n->dent = NULL; } node_put(e->n); } kfree(e); }
+/* One of several names of a file is gone: another becomes the one it is known by. */
+void dent_again(Node *n) { for (u32 b = 0; b < NEL(dhash); b++) for (Dent *e = dhash[b]; e; e = e->hnext) if (e->n == n && !e->through) { n->dent = e; return; } }
 i64 dir_add(Node *d, const char *s, Node *n) {
     size_t l = strlen(s); if (l > 255) return -ENAMETOOLONG; Dent *was = dent(d, s, l); if (was && was->n) return -EEXIST; if (was) dent_drop(was);
     Dent *e = dent_new(d, s, n);
@@ -60,20 +62,21 @@ i64 node_write(Node *n, const void *from, size_t len, u64 off, bool user) {
     size_t done = 0; n->own = true; if (n->seals & 8) return -EPERM;
     while (done < len) { if (!(done & 0xffff)) breathe(); if (mem_free < 8192) mem_want(8192); if (mem_free < 4096) return done ? (i64)done : -ENOSPC; u64 i = (off + done) / PG, o = (off + done) % PG, k = MIN(PG - o, len - done); if (!box_room_file() && !(i < n->npages && n->pages[i])) return done ? (i64)done : -ENOSPC; u64 p = node_page(n, i, true); if (!p) return done ? (i64)done : -EFBIG;
         if (user) { if (copy_in((u8 *)P2V(p) + o, (const u8 *)from + done, k)) return done ? (i64)done : -EFAULT; } else memcpy((u8 *)P2V(p) + o, (const u8 *)from + done, k);
-        done += k; if (off + done > n->size) n->size = off + done; }
+        sv_page(n, i); done += k; if (off + done > n->size) n->size = off + done; }
     n->mt = n->ct = wall(); return (i64)done;
 }
 i64 node_resize(Node *n, u64 sz) {
     if (sz < n->size && n->seals & 2) return -EPERM;
     if (sz > n->size && n->seals & 4) return -EPERM;
     if (sz >> PG * 0 >> 12 > 1ul << 26) return -EFBIG;
-    n->own = true;
+    n->own = true; sv_cut(n, MIN(sz, n->size));
     if (sz < n->size) {
         if (n->under) { if (sz < n->usz) { if (sz % PG) node_page(n, sz / PG, true); n->usz = DOWN(sz, PG); } } else if (sz < n->basesz && sz % PG) node_page(n, sz / PG, true);
         for (u64 i = UP(sz, PG) / PG; i < n->npages; i++) if (n->pages[i]) { pput(n->pages[i]); n->pages[i] = 0; }
         if (sz % PG && sz / PG < n->npages && n->pages[sz / PG]) memset((u8 *)P2V(n->pages[sz / PG]) + sz % PG, 0, PG - sz % PG);
         if (sz < n->basesz) n->basesz = DOWN(sz, PG);
         if (!n->basesz) n->base = 0;
+        if (sz % PG && sz / PG < n->npages && n->pages[sz / PG]) sv_page(n, sz / PG);
     }
     n->size = sz; n->mt = n->ct = wall(); return 0;
 }
@@ -173,7 +176,7 @@ i64 file_open(int dfd, const char *path, u32 fl, u32 mode, File **out) {
     if ((fl & O_TMPFILE) == O_TMPFILE) { node_put(n); n = node_new(S_REG | (mode & 07777)); n->nlink = 0; if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } fresh = true; }
     else if (cre) {
         if (n && fl & O_EXCL) { node_put(n); if (d) node_put(d); return -EEXIST; }
-        if (!n) { if (!d) return -ENOENT; if (d->lookup || d->dyn || !may(d, 3)) { node_put(d); return -EACCES; } if (path[strlen(path) - 1] == '/') { node_put(d); return -EISDIR; } fresh = true; n = node_new(S_REG | (mode & 07777 & ~(cur ? cur->p->fs->umask : 0))); if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } e = dir_add(d, last, n); if (e) { node_put(n); node_put(d); return e; } inotify_kick(d, 0x100, last); }
+        if (!n) { if (!d) return -ENOENT; if (d->lookup || d->dyn || !may(d, 3)) { node_put(d); return -EACCES; } if (path[strlen(path) - 1] == '/') { node_put(d); return -EISDIR; } fresh = true; n = node_new(S_REG | (mode & 07777 & ~(cur ? cur->p->fs->umask : 0))); if (cur) { n->uid = cur->p->euid; n->gid = cur->p->egid; } e = dir_add(d, last, n); if (e) { node_put(n); node_put(d); return e; } sv_new(n); inotify_kick(d, 0x100, last); }
         if (d) node_put(d);
     }
     if (!n) return -ENOENT;

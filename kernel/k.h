@@ -124,7 +124,7 @@ typedef struct Ops {
 typedef struct Node {
     int ref; u32 mode, uid, gid, nlink; u64 ino, size, rdev; Ts at, mt, ct; List kids; struct Node *parent; Dent *dent;      /* folders */
     u64 *pages; u64 npages; u64 base, basesz;                                                                            /* files: changed pages, and the packed original */
-    char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks; struct Node *under; u64 usz; bool full, own, live;     /* ghost.c: what lies below, how much of it still shows, all names taken over, changed here, always the real one */
+    char *link; const Ops *ops; void *priv; struct Node *(*lookup)(struct Node *, const char *, size_t); int (*list)(struct Node *, int i, char *name, u32 *mode); i64 (*gen)(struct Node *, char *buf, size_t); int arg, arg2; Wq wq; u32 seals; bool dyn; int locks; struct Node *under; u64 usz; struct Save *save; /* store.c */ bool full, own, live;     /* ghost.c: what lies below, how much of it still shows, all names taken over, changed here, always the real one */
 } Node;
 typedef struct File { bool watched; List eps; /* the epolls that watch it */ int ref; u32 flags; u64 pos; Node *n; const Ops *ops; void *priv; char *path; char *text; size_t textn; } File;
 void fs_init(const u8 *img, u64 len); void fs_over(const u8 *img, u64 len); Node *node_new(u32 mode); void node_put(Node *); static inline Node *node_get(Node *n) { n->ref++; return n; }
@@ -134,6 +134,10 @@ File *file_new(const Ops *, void *priv, u32 flags); void file_put(File *); stati
 i64 file_open(int dfd, const char *path, u32 flags, u32 mode, File **out); i64 sys_poll_core(void *fds, u64 n, u64 deadline);
 extern Node *root; void dev_init(void); void procfs_init(void);
 #define MKDEV(a, b) ((a) << 8 | (b))
+
+/* ---- what lasts (store.c) ---- */
+bool sv_on(void); void sv_touch(Node *); void sv_page(Node *, u64 i); void sv_cut(Node *, u64 size); void sv_mapped(Node *); void sv_new(Node *); void sv_link(Node *, Node *d, const char *name); void sv_gone(Node *d, const char *name); void sv_moved(Node *, Node *d, const char *was, Node *q, const char *now); void sv_free(Node *); i64 sv_sync(bool all); i64 sv_fsync(Node *); void sv_end(void); extern const Ops save_ops;
+u64 img_slots(u64 n); void img_place(u64 no, u32 page); u32 img_where(u64 no); bool img_sys(u64 no); int disk_raw(int op, u64 page, const u64 *pg, u32 n); extern u64 part_lo, part_n; extern bool disk_ours;
 
 /* ---- ghost layers ---- */
 Node *shade_find(Node *d, const char *s, size_t n); void dir_fill(Node *d); Node *ghost_new(void); void ghost_free(Node *); Node *ghost_up(Node *n, Node *top); void shade_fresh(Node *);

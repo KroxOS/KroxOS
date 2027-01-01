@@ -4,7 +4,15 @@
 # system starts from them, while the kernel goes on. "all" also takes the files in the home folder back.
 set -u; export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; R=/run/krox/snap.said
 no() { echo "E $1" >&2; [ "$(id -u)" = 0 ] && echo "E $1" > $R; exit 1; }
-[ "$(uname -s)" = Krox ] && no "own"                      # our own kernel does not write to the disk
+if [ "$(uname -s)" = Krox ]; then # our own kernel: the states of both, for the files of people; krox-store does the work
+    L=/run/krox/states M=${XDG_RUNTIME_DIR:-/tmp}/krox-states; [ -f "$L" ] && krox-store info 2>/dev/null | grep -qx 'on 1' || no "own"; all() { tac "$M" 2>/dev/null; cat "$L"; }
+    case "${1:-}" in
+    raw) all ;; list) all | while IFS=$'\t' read -r i n w z v f; do printf '%s\t%s  %s  %s\n' "$i" "$n" "$w" "$z"; done ;;
+    create) t=${EPOCHREALTIME/[.,]/}; n=${2:-Elle}; n=${n//[$'\n\t']/ }; n=${n:0:40}; i=$(krox-store mark "$n" 2>/dev/null) || no "write"; printf 'm:%s\t%s\t%(%Y-%m-%d %H:%M)T\tKrox\t\tK\n' "$i" "$n" -1 >> "$M"; echo "S created $n, $(( (${EPOCHREALTIME/[.,]/} - t) / 1000 )) ms" ;;
+    rollback) all | cut -f1 | grep -qxF -- "${2:-}" || no "no such state"; krox-store back "$2" 2>/dev/null || no "write"; echo "S back $2"; systemctl reboot ;;
+    *) no "only on the daily KroxOS" ;;
+    esac; exit 0
+fi
 . /usr/share/krox/layers.sh                               # X, krox_next: the same code that runs at the start
 [ -f "$X/krox/installed" ] && [ -d "$X/data/home/up" ] || no "live"
 say() { [ -n "${DISPLAY:-}" ] && krox-say "$@"; }

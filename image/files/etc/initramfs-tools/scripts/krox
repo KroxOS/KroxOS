@@ -18,7 +18,7 @@ krox_find() { # sticks have a name link; discs are looked at one by one
 krox_disk() { # the virtual disk KroxOS was installed on: only one with this serial is looked at
 	for s in /sys/block/vd*; do
 		[ "$(cat "$s/serial" 2>/dev/null)" = KROXDISK ] && [ -b "/dev/${s##*/}4" ] || continue
-		dev="/dev/${s##*/}4"; e2fsck -p "$dev" >/run/krox/fsck 2>&1; [ $? -lt 4 ] || panic "The virtual disk has errors: $(tail -n 3 /run/krox/fsck)"
+		dev="/dev/${s##*/}4"; kdev=$dev; e2fsck -p "$dev" >/run/krox/fsck 2>&1; [ $? -lt 4 ] || panic "The virtual disk has errors: $(tail -n 3 /run/krox/fsck)"
 		mount -t ext4 -o noatime "$dev" /run/krox/disk && [ -f /run/krox/disk/live/filesystem.squashfs ] && return 0
 	done
 	return 1
@@ -26,7 +26,7 @@ krox_disk() { # the virtual disk KroxOS was installed on: only one with this ser
 krox_update() { # a small update lies over the system; one that did not reach the desktop twice is left out again
 	U=/run/krox/disk/updates; [ -f $U/current ] || return 0
 	if [ -f $U/trial ]; then
-		n=$(cat $U/trial); if [ "${n:-0}" -ge 2 ]; then cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; else echo $((n + 1)) > $U/trial; fi
+		n=$(cat $U/trial); if [ -n "${again:-}" ]; then :; elif [ "${n:-0}" -ge 2 ]; then cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; else echo $((n + 1)) > $U/trial; fi
 	fi
 	if [ -f $U/clean ]; then rm -f /run/krox/disk/data/up/usr/bin/krox-* /run/krox/disk/data/up/usr/sbin/krox-*; rm -f $U/clean; fi
 	sync; cur=$(cat $U/current); [ -n "$cur" ] && [ -d "$U/$cur/root/usr" ] && low="$U/$cur/root:$low"
@@ -71,6 +71,12 @@ krox_compose() { # TARGET : the whole system from the disk's layers; $low has th
 	h=$(krox_chain home "$(cat "$X/data/home.low" 2>/dev/null)"); for b in /run/krox/top /run/krox/base; do if [ -d $b/home ]; then h="$h$b/home:"; fi; done; mkdir -p "$1/home"
 	mount -t overlay -o "noatime,lowerdir=${h%:},upperdir=$X/data/home/up,workdir=$X/data/home/work" krox-home "$1/home" || return 1; cd /
 }
+krox_merge() { # TARGET : what people did on our own kernel comes into their files. 10: first back to the state in save.back
+	[ -f "$X/krox/store" ] && [ -x "$1/usr/bin/krox-store" ] || return 0
+	mount --bind /dev "$1/dev" && mount --rbind /run "$1/run" && mount -t proc proc "$1/proc" || return 0
+	chroot "$1" /usr/bin/krox-store merge "$kdev" "$X" /home >>/run/krox/merge 2>&1; r=$?
+	umount "$1/proc"; umount -l "$1/run"; umount "$1/dev"; return $r
+}
 mountroot() {
 	modprobe -a loop squashfs overlay isofs nls_utf8 2>/dev/null
 	n=0; mkdir -p /run/krox/cd /run/krox/ram /run/krox/disk; how=krox_find; grep -qw krox.disk /proc/cmdline && how=krox_disk
@@ -84,8 +90,15 @@ mountroot() {
 		if cp "$src"/*.squashfs /run/krox/copy/; then src=/run/krox/copy; umount /run/krox/cd; else umount /run/krox/copy; echo "Not enough RAM, going on from the stick"; fi
 	fi
 	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work; keep=/run/krox/ram; low=/run/krox/top:/run/krox/base
-	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=$X/data; krox_split; krox_time; krox_update; fi
+	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=$X/data; krox_split; fi
 	krox_pack "$src/filesystem.squashfs" /run/krox/base && krox_pack "$src/krox.squashfs" /run/krox/top || panic "The files on the stick are damaged. Write it again."
-	if [ "$keep" = "$X/data" ]; then krox_compose "${rootmnt?}" || panic "KroxOS could not be put together."; return; fi
+	if [ "$keep" = "$X/data" ]; then
+		packed=$low; again=; n=0
+		while :; do
+			low=$packed; krox_time; krox_update; krox_compose "${rootmnt?}" || panic "KroxOS could not be put together."
+			krox_merge "$rootmnt"; [ $? = 10 ] && [ $n -lt 20 ] || return 0
+			umount "$rootmnt/home"; umount "$rootmnt"; echo "$(cat /run/krox/save.back) all" >"$X/time/want"; again=1; n=$((n + 1))
+		done
+	fi
 	mount -t overlay -o noatime,lowerdir=$low,upperdir=$keep/up,workdir=$keep/work krox "${rootmnt?}" || panic "KroxOS could not be put together."
 }

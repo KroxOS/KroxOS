@@ -5,7 +5,7 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit build/krox-show build/krox-app
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit build/krox-show build/krox-app build/krox-store
 SDKF := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -fno-builtin -static -no-pie -nostdlib -Wl,-z,noseparate-code,-z,noexecstack,--build-id=none -s
 APPS := sekme hesap
 all: $(BINS) $(APPS:%=build/apps/%/app)
@@ -43,6 +43,8 @@ build/krox-show: src/apps/show.c src/apps/theme.h src/common/tr.h src/common/box
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lX11 -lXext -lm
 build/krox-app: src/tools/app.c src/common/box.h src/common/guard.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $<
+build/krox-store: src/tools/store.c kernel/save.h | build
+	$(CC) $(CFLAGS) -static -o $@ $< && strip $@
 build/krox-splash: src/tools/splash.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(shell pkg-config --cflags --libs cairo) -lm
 build/krox-box: src/box/box.c src/common/box.h src/common/guard.h src/common/tr.h | build
@@ -57,7 +59,7 @@ build/krox-power: src/power.c | build
 KSRC := $(wildcard kernel/*.c)
 KFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mcmodel=kernel -fno-pic -fno-asynchronous-unwind-tables -fno-omit-frame-pointer
 kernel: build/krox-kernel
-build/krox-kernel: $(KSRC) kernel/boot.S kernel/k.h kernel/font.h kernel/link.ld | build
+build/krox-kernel: $(KSRC) kernel/boot.S kernel/k.h kernel/save.h kernel/font.h kernel/link.ld | build
 	mkdir -p build/k && cd build/k && $(CC) $(KFLAGS) -c $(addprefix ../../,$(KSRC)) ../../kernel/boot.S
 	ld -n -z noexecstack -T kernel/link.ld -o $@.elf build/k/*.o && strip -o $@ $@.elf
 build:
