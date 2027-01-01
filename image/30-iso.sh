@@ -10,7 +10,7 @@ fw=(); for f in mellanox qcom qed netronome dpaa2 cxgb4 cxgb3 bnx2x liquidio uea
 base="$(dirname "$O")/base.squashfs"
 if [ ! -f "$base" ] || [ "$R/boot" -nt "$base" ] || [ "$R/var/lib/dpkg/status" -nt "$base" ]; then
     echo "Packing the big part (only this time)"
-    mksquashfs "$R" "$base.new" -noappend -quiet -no-progress -comp zstd -Xcompression-level "${LEVEL:-9}" -b 128K -wildcards \
+    mksquashfs "$R" "$base.new" -noappend -quiet -no-progress -comp zstd -Xcompression-level "${LEVEL:-22}" -b 1M -wildcards \
         -e 'boot/vmlinuz*' 'boot/initrd*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*' 'var/lib/apt/lists/*' 'var/cache/apt/*' 'var/log/*' root/.cache etc/resolv.conf var/lib/dbus/machine-id "${fw[@]}"
     mv "$base.new" "$base"
 fi
