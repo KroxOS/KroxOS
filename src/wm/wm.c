@@ -7,6 +7,7 @@
 #include <X11/cursorfont.h>
 #include <X11/extensions/Xrandr.h>
 #include <X11/extensions/shape.h>
+#include <X11/XF86keysym.h>
 #include <X11/keysym.h>
 #include <cairo-xlib.h>
 #include <errno.h>
@@ -758,6 +759,7 @@ static void grab_keys(void) {
     XUngrabKey(d, AnyKey, AnyModifier, root);
     static const struct { KeySym k; unsigned m; } keys[] = {
         { XK_Super_L, 0 }, { XK_Super_R, 0 }, { XK_Tab, Mod1Mask }, { XK_Tab, Mod1Mask | ShiftMask }, { XK_F4, Mod1Mask },
+        { XF86XK_AudioRaiseVolume, 0 }, { XF86XK_AudioLowerVolume, 0 }, { XF86XK_AudioMute, 0 }, { XF86XK_AudioMicMute, 0 }, { XF86XK_MonBrightnessUp, 0 }, { XF86XK_MonBrightnessDown, 0 }, 
         { XK_t, ControlMask | Mod1Mask }, { XK_Escape, ControlMask | ShiftMask }, { XK_Print, 0 }, { XK_space, Mod1Mask }, { XK_Left, ControlMask | Mod1Mask }, { XK_Right, ControlMask | Mod1Mask }, { XK_Left, ControlMask | Mod1Mask | ShiftMask }, { XK_Right, ControlMask | Mod1Mask | ShiftMask } };
     unsigned mods[] = { 0, LockMask, numlock, numlock | LockMask };
     for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) {
@@ -800,6 +802,9 @@ static void on_key(XKeyEvent *e) {
     if (k == XK_F4 && (m & Mod1Mask)) { if (focused) ask_close(focused); return; }
     if (k == XK_Escape && (m & ControlMask)) { spawn("exec krox-tasks"); return; }
     if (k == XK_t && (m & ControlMask)) { spawn("exec krox-term"); return; }
+    switch (k) { /* the keys of a laptop */
+    case XF86XK_AudioRaiseVolume: spawn("exec krox-key vol +5"); return; case XF86XK_AudioLowerVolume: spawn("exec krox-key vol -5"); return; case XF86XK_AudioMute: spawn("exec krox-key vol mute"); return; case XF86XK_AudioMicMute: spawn("exec krox-key vol mic"); return;
+    case XF86XK_MonBrightnessUp: spawn("exec krox-key bright +10"); return; case XF86XK_MonBrightnessDown: spawn("exec krox-key bright -10"); return; default: break; }
     if (k == XK_Print) { spawn("exec krox-shot"); return; }
     if (k == XK_space && (m & Mod1Mask)) { do_(1, 0); return; }
     if ((m & ControlMask) && (m & Mod1Mask) && (k == XK_Left || k == XK_Right)) { int n = desk_ + (k == XK_Right ? 1 : -1); if (m & ShiftMask) to_desk(focused, n); go_desk(n); return; }

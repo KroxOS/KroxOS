@@ -111,6 +111,8 @@ int main(int argc, char **argv) {
     }
     pid_t tp = 0;     /* say so at once, the rest takes a moment */
     if (!pe.console && g_getenv("DISPLAY")) { tp = fork(); if (tp == 0) { execlp("krox-run", "krox-run", "--toast", shown, (char *)NULL); _exit(0); } }
+    { char *db = g_build_filename(g_get_home_dir(), ".local/share/krox/av/db", NULL); GDir *q = g_dir_open(db, 0, NULL); bool any = q && g_dir_read_name(q); if (q) g_dir_close(q); g_free(db);      /* only when there is something to look with */
+      if (any) { int st = 0; char *ga[] = { "krox-av", "gate", path, NULL }; if (g_spawn_sync(NULL, ga, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &st, NULL) && WIFEXITED(st) && WEXITSTATUS(st) == 1) { if (tp > 0) kill(tp, SIGTERM); char *h = g_strdup_printf(T("%s was not opened"), shown); explain(h, "The antivirus found a virus in it. It lies in quarantine now and can do nothing. You see it in Settings, under Antivirus."); return 1; } } }
     bool vk = good_vulkan();
     char *user = g_strdup(g_getenv("WINEDLLOVERRIDES"));
     char *ov = g_strdup_printf("%s%sd3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=%s;winemenubuilder.exe=b", user ? user : "", user ? ";" : "", vk ? "n,b" : "b");

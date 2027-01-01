@@ -36,13 +36,18 @@ static void struts(Window w, bool top, int h) {
     long H = DisplayHeight(d, scr), s[12] = { 0 }; if (top) { s[2] = my + h; s[8] = mx; s[9] = mx + mw - 1; } else { s[3] = H - (my + mh) + h; s[10] = mx; s[11] = mx + mw - 1; }
     XChangeProperty(d, w, a_strutp, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 12); XChangeProperty(d, w, a_strut, XA_CARDINAL, 32, PropModeReplace, (unsigned char *)s, 4);
 }
-/* In zen the bar and the dock are gone, and so are messages: they wait. */
-static void panels(void) { bool on = mode_ != 2; if (on) { din = (Spring){ .9, 0 }; dock_t = now_ms(); } pane_show(&bar, on); pane_show(&dock, on); if (!on) { pane_show(&ctl, false); pane_show(&msg, false); } else note_place(); }
+/* In zen the bar and the dock are gone, and so are messages: they wait. The mouse at the upper edge brings the bar back for as long as it stays there. */
+static Window edge; static bool peek;
+static void peek_set(bool on) { if (peek == on) return; peek = on; if (on) struts(bar.w, true, 0); pane_show(&bar, on); if (on) { XRaiseWindow(d, bar.w); draw_bar(); } }
+static void panels(void) {
+    bool on = mode_ != 2; if (peek) { peek = false; if (on) pane_show(&bar, false); } if (on) struts(bar.w, true, TOPH); if (on) { din = (Spring){ .9, 0 }; dock_t = now_ms(); } pane_show(&bar, on); pane_show(&dock, on);
+    if (!on) { pane_show(&ctl, false); pane_show(&msg, false); XMapRaised(d, edge); zen_hint = true; say_first("Zen", "To leave: Windows key + M, or the mouse to the upper edge"); } else { XUnmapWindow(d, edge); if (zen_hint) { zen_hint = false; note_next(); } note_place(); }
+}
 static void arrange(void) {
     int n = 0; mx = my = 0; mw = DisplayWidth(d, scr); mh = DisplayHeight(d, scr); XRRMonitorInfo *m = XRRGetMonitors(d, root, True, &n);
     if (m && n > 0 && m[0].width > 0) { int b = 0; for (int i = 0; i < n; i++) if (m[i].primary) b = i; mx = m[b].x; my = m[b].y; mw = m[b].width; mh = m[b].height; } if (m) XRRFreeMonitors(m);
     pane_at(&bar, mx, my, mw, TOPH); int w = mw < 1200 ? mw : 1200; pane_at(&dock, mx + (mw - w) / 2, my + mh - DOCKH - UP_, w, DOCKH + UP_); struts(bar.w, true, TOPH); struts(dock.w, false, DOCKH); if (hud_on) { hud.up = false; hud_set(true); }
-    XMoveResizeWindow(d, desk, 0, 0, (unsigned)DisplayWidth(d, scr), (unsigned)DisplayHeight(d, scr)); paint_bg();
+    XMoveResizeWindow(d, edge, mx, my, (unsigned)mw, 2); XMoveResizeWindow(d, desk, 0, 0, (unsigned)DisplayWidth(d, scr), (unsigned)DisplayHeight(d, scr)); paint_bg();
 }
 int main(void) {
     setlocale(LC_ALL, ""); ui_load(); if (!(d = XOpenDisplay(NULL))) { fputs("krox-bar: no display\n", stderr); return 1; }
@@ -54,6 +59,7 @@ int main(void) {
     int op, er, ma = 1, mi = 0; if (!XkbQueryExtension(d, &op, &xkb_base, &er, &ma, &mi)) xkb_base = -1000; else XkbSelectEventDetails(d, XkbUseCoreKbd, XkbStateNotify, XkbGroupStateMask, XkbGroupStateMask);
     desk = XCreateSimpleWindow(d, root, 0, 0, 100, 100, 0, 0, 0); XSelectInput(d, desk, ButtonPressMask | PointerMotionMask | LeaveWindowMask); XStoreName(d, desk, "KroxDesk"); XChangeProperty(d, desk, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_desktop, 1); load_apps(); read_desk();
     char dd[600]; snprintf(dd, sizeof dd, "%s/Desktop", getenv("HOME") ? getenv("HOME") : ""); int ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC); if (ino >= 0) inotify_add_watch(ino, dd, IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
+    { XSetWindowAttributes at2 = { .override_redirect = True, .event_mask = EnterWindowMask }; edge = XCreateWindow(d, root, 0, 0, 100, 2, 0, 0, InputOnly, CopyFromParent, CWOverrideRedirect | CWEventMask, &at2); }
     long mouse = ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask; pane_make(&bar, false, mouse, "KroxBar"); pane_make(&dock, false, mouse, "KroxDock"); pane_make(&pal, true, mouse | KeyPressMask, "KroxPalette"); pane_make(&ctl, true, mouse, "KroxCentre"); pane_make(&hud, true, 0, "KroxHud"); pane_make(&msg, true, ButtonPressMask, "KroxNote");
     XShapeCombineRectangles(d, hud.w, ShapeInput, 0, 0, NULL, 0, ShapeSet, 0); XChangeProperty(d, bar.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1); XChangeProperty(d, dock.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
     if (pipe2(idx_pipe, O_NONBLOCK | O_CLOEXEC)) return 1; mode_ = (int)prop1(root, a_mode, 0); desk_ = (int)prop1(root, a_cur, 0); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && (strcmp(un.sysname, "Krox") || !access("/dev/krox-volume", W_OK)); }
@@ -64,6 +70,8 @@ int main(void) {
         while (XPending(d)) {
             XEvent e; XNextEvent(d, &e);
             if (clip_event(&e)) continue;
+            if (e.type == EnterNotify && e.xcrossing.window == edge) { if (mode_ == 2) peek_set(true); continue; }
+            if (peek && e.type == LeaveNotify && e.xcrossing.window == bar.w && e.xcrossing.y_root >= my + TOPH - 1) { peek_set(false); continue; }
             if (e.type == Expose) { dirty = true; dc = dp = true; }
             else if (e.type == PropertyNotify) {
                 Atom p = e.xproperty.atom; Window w = e.xproperty.window;

@@ -1,0 +1,21 @@
+#!/bin/bash
+# krox-usb status | keep [MB] : a KroxOS stick that forgets everything becomes one that keeps it.
+# The stick is one FAT partition with the files on it (image/usb.sh). "keep" puts one big file beside them, krox-data.img, with a
+# file system of its own inside; the start script stacks the system on it exactly as on an installed disk, so files, settings,
+# updates and the time machine work the same. Nothing outside the stick is touched.
+# status: "live" (a stick that forgets), "kept", "no" (something else). keep: "P percent", "S done", "E what".
+set -u; export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin; C=${KROX_CD:-/run/krox/cd} D=${KROX_DISK:-/run/krox/disk} R=${KROX_UP:-/run/krox/ram/up}
+fat() { [ "$(stat -f -c %T "$C" 2>/dev/null)" = msdos ] && [ -f "$C/live/filesystem.squashfs" ]; }
+state() { if fat; then if [ -f "$D/krox/usb" ]; then echo kept; else echo live; fi; else echo no; fi; }
+case ${1:-} in
+status) state ;;
+keep) [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" "$@"
+    [ "$(state)" = live ] || { echo "E state"; exit 1; }; exec 9>/run/krox/usb.lock; flock -n 9 || { echo "E busy"; exit 1; }; I=$C/krox-data.img; mount -o remount,rw "$C" || { echo "E write"; exit 1; }
+    M=$(mktemp -d /run/krox/usb.XXXXXX); done_=; trap 'mountpoint -q "$M" && umount "$M"; [ -n "$done_" ] || { [ -f "$I.new" ] && unlink "${I:?}.new"; }; sync; mount -o remount,ro "$C" 2>/dev/null' EXIT
+    [ -f "$I.new" ] && unlink "${I:?}.new"; free=$(( $(df -BM --output=avail "$C" | tail -1 | tr -dc 0-9) - 200 )); n=${2:-4000}; [ "$n" -gt 4000 ] && n=4000; [ "$n" -gt "$free" ] && n=$free; [ "$n" -ge "${KROX_USB_MIN:-1800}" ] || { echo "E room"; exit 1; }     # a file on FAT ends at 4 GB
+    for ((i = 0; i < n; i += 16)); do dd if=/dev/zero of="$I.new" bs=1M count=$((n - i < 16 ? n - i : 16)) seek=$i conv=notrunc,fdatasync status=none || { echo "E write"; exit 1; }; echo "P $((i * 90 / n))"; done
+    mkfs.ext4 -q -F -m 0 -E lazy_itable_init=0,nodiscard -L KROXDISK "$I.new" && mount -o loop,noatime "$I.new" "$M" || { echo "E write"; exit 1; }; echo "P 93"
+    mkdir -p "$M/krox" "$M/updates" "$M/data/up" "$M/data/work" && echo 0.4 > "$M/krox/installed" && : > "$M/krox/usb" && cp -a "$R/." "$M/data/up/" || { echo "E write"; exit 1; }       # what was done today comes along
+    sync -f "$M"; umount "$M" || { echo "E write"; exit 1; }; e2fsck -fp "$I.new" >/dev/null 2>&1; [ $? -lt 2 ] || { echo "E write"; exit 1; }; mv "$I.new" "$I" && sync && done_=1; echo "P 100"; echo "S done" ;;
+*) echo "krox-usb status | keep [MB]" >&2; exit 2 ;;
+esac

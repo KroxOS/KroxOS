@@ -1,0 +1,4 @@
+#!/bin/sh
+# krox-idle : when the screen turns off by itself, as chosen in Settings (seconds, 0: never)
+n=$(cat "$HOME/.config/krox/idle" 2>/dev/null); case $n in ''|*[!0-9]*) n=900 ;; esac
+xset -b; if [ "$n" = 0 ]; then xset s off -dpms; else xset +dpms; xset s "$n" "$n" dpms "$n" "$n" "$n"; fi

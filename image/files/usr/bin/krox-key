@@ -1,0 +1,7 @@
+#!/bin/sh
+# krox-key vol|bright WHAT : a key of the laptop was pressed; does it and says how things stand now
+case $1 in
+vol) krox-hw vol "$2" 2>/dev/null; if [ "$2" = mic ]; then case $(wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null) in *MUTED*) krox-say "Mikrofon" "Kapalı" ;; *) krox-say "Mikrofon" "Açık" ;; esac; exit; fi
+    v=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null) || exit; case $v in *MUTED*) krox-say "Ses" "Sessiz" ;; *) krox-say "Ses" "$(echo "$v" | awk '{printf "%%%d", $2 * 100 + .5}')" ;; esac ;;
+bright) v=$(krox-hw bright "$2" 2>/dev/null) && krox-say "Parlaklık" "%$v" ;;
+esac

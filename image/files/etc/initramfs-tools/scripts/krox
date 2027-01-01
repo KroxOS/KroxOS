@@ -23,6 +23,12 @@ krox_find() { # sticks have a name link; discs are looked at one by one; then st
 	done
 	return 1
 }
+krox_usb() { # the big file on a FAT stick in which everything is kept (krox-usb keep); it is used like an installed disk
+	[ -f /run/krox/cd/krox-data.img ] && ! grep -qw toram /proc/cmdline || return 1
+	mount -o remount,rw,noatime /run/krox/cd || return 1; kdev=$(losetup -f); losetup "$kdev" /run/krox/cd/krox-data.img || return 1
+	e2fsck -p "$kdev" >/run/krox/fsck 2>&1; if [ $? -ge 4 ] || ! mount -t ext4 -o noatime,commit=15 "$kdev" /run/krox/disk; then losetup -d "$kdev"; mount -o remount,ro /run/krox/cd; echo "The kept files on the stick could not be opened. Starting without them; they are not touched."; sleep 4; return 1; fi
+	[ -f /run/krox/disk/krox/usb ] && return 0; umount /run/krox/disk; losetup -d "$kdev"; mount -o remount,ro /run/krox/cd; return 1
+}
 krox_disk() { # the virtual disk KroxOS was installed on: only one with this serial is looked at
 	for s in /sys/block/vd*; do
 		[ "$(cat "$s/serial" 2>/dev/null)" = KROXDISK ] && [ -b "/dev/${s##*/}4" ] || continue
@@ -98,7 +104,7 @@ mountroot() {
 		if cp "$src"/*.squashfs /run/krox/copy/; then src=/run/krox/copy; umount /run/krox/cd; else umount /run/krox/copy; echo "Not enough RAM, going on from the stick"; fi
 	fi
 	mount -t tmpfs -o size=60%,mode=755 krox-ram /run/krox/ram; mkdir -p /run/krox/ram/up /run/krox/ram/work; keep=/run/krox/ram; low=/run/krox/top:/run/krox/base
-	if [ $how = krox_disk ] && ! grep -qw krox.fresh /proc/cmdline; then keep=$X/data; krox_split; fi
+	if { [ $how = krox_disk ] || krox_usb; } && ! grep -qw krox.fresh /proc/cmdline; then keep=$X/data; krox_split; fi
 	krox_pack "$src/filesystem.squashfs" /run/krox/base && krox_pack "$src/krox.squashfs" /run/krox/top || panic "The files on the stick are damaged. Write it again."
 	if [ "$keep" = "$X/data" ]; then
 		packed=$low; again=; n=0
