@@ -16,8 +16,23 @@ look() { # fetches the signed list; sets V
     openssl pkeyutl -verify -pubin -inkey $share/update.pub -rawin -in "$T/index" -sigfile "$T/index.sig" >/dev/null 2>&1 || return 2
     V=$(val version); [[ $V =~ ^[0-9]+(\.[0-9]+)+$ ]] && [[ $(val file) =~ ^[a-z0-9.-]+$ ]] && [[ $(val sha256) =~ ^[0-9a-f]{64}$ ]] && [[ $(val size) =~ ^[0-9]+$ ]]
 }
-place() { [ "$(uname -s)" = Krox ] && { echo own; return 1; }; [ -f "$disk/krox/installed" ] || { echo live; return 1; }; }
+place() { [ -f "$disk/krox/installed" ] || { echo live; return 1; }; }
 T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT
+S=${HOME:-/nonexistent}/.local/share/krox/update       # what was fetched on our own kernel: it lies in the files of the person, and the daily line installs it
+if [ "$(uname -s)" = Krox ]; then
+    krox-store info 2>/dev/null | grep -qx 'on 1' || { echo own; exit 0; }
+    case "${1:-}" in
+    check) look; case $? in 0) ;; 2) echo "E signature"; exit 1 ;; *) echo offline; exit 1 ;; esac
+        if ! newer "$V" "$(have)"; then echo none; elif [ "$(sed -n 's/^version=//p' "$S/index" 2>/dev/null)" = "$V" ]; then echo "ready $V"; else echo "new $V $(val size)"; sed -n 's/^\(tr\|en\)=/\1 /p' "$T/index"; fi ;;
+    install) look; case $? in 0) ;; 2) echo "E signature"; exit 1 ;; *) echo "E offline"; exit 1 ;; esac
+        newer "$V" "$(have)" || { echo "S done"; exit 0; }; rm -rf "${S:?}.new"; mkdir -p "$S.new" || { echo "E room"; exit 1; }; f=$S.new/$(val file)
+        get "$(val file)" "$f" & p=$!; while kill -0 $p 2>/dev/null; do echo "P $(( $(stat -c %s "$f" 2>/dev/null || echo 0) * 90 / $(val size) ))"; sleep 0.3; done; wait $p || { rm -rf "${S:?}.new"; echo "E offline"; exit 1; }
+        [ "$(stat -c %s "$f")" = "$(val size)" ] && echo "$(val sha256)  $f" | sha256sum -c --quiet >/dev/null 2>&1 || { rm -rf "${S:?}.new"; echo "E signature"; exit 1; }
+        cp "$T/index" "$T/index.sig" "$S.new/"; rm -rf "${S:?}"; mv "$S.new" "$S"; sync; echo "P 100"; echo "S done" ;;
+    watch) sleep 25; while :; do r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
+    *) exit 1 ;;
+    esac; exit 0
+fi
 case "${1:-}" in
 check)
     place || exit 0; look; case $? in 0) ;; 2) echo "E signature"; exit 1 ;; *) echo offline; exit 1 ;; esac
@@ -53,6 +68,8 @@ started) # the desktop stands: this version is good, and so is the state it stan
     rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync ;;
 watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
     sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; grep -q "taken over" /run/krox/merge 2>/dev/null && krox-say "Krox'ta yaptıkların burada" "Dosyaların iki çekirdekte de aynı"; }
+    if [ -f "$S/index" ]; then # fetched on our own kernel
+        r=$(KROX_UPDATE_URL="file://$S" "$0" install | tail -1); rm -rf "${S:?}"; [ "$r" = "S done" ] && newer "$(cat $U/current 2>/dev/null)" "$(have)" && krox-say "Güncelleme hazır: KroxOS $(cat $U/current)" "Yeniden başlatınca iki çekirdekte de yeni sürüm açılır" "Yeniden başlat" "systemctl reboot"; fi
     while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;
 *) echo "usage: krox-update check | install | back" >&2; exit 2 ;;
 esac

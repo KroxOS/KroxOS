@@ -1,3 +1,4 @@
+#define _GNU_SOURCE
 #include <stdbool.h>
 /* krox-settings [screen|sound|wifi|keyboard|about] */
 #include <sys/utsname.h>
@@ -6,6 +7,7 @@
 #include <unistd.h>
 #include <string.h>
 #include "theme.h"
+#include "../common/box.h"
 static GtkWidget *win, *stack, *wifi_list, *wifi_note, *vol, *vol_note, *mute, *modes, *ramv; static gboolean quiet;
 typedef void (*Done)(gboolean, const char *, gpointer); typedef struct { Done f; gpointer u; } Call;
 static void ran(GObject *o, GAsyncResult *r, gpointer p) {
@@ -159,10 +161,10 @@ static void up_set(const char *h, const char *t, const char *b, int what) { gtk_
 static void got_up(gboolean ok, const char *o, gpointer u) {
     (void)ok; (void)u; char **l = g_strsplit(o ? o : "", "\n", -1); const char *s = l[0] ? l[0] : "", *notes = ""; for (int i = 1; l[0] && l[i]; i++) if (g_str_has_prefix(l[i], krox_lang ? "tr " : "en ")) notes = l[i] + 3;
     if (g_str_has_prefix(s, "new ")) { char **f = g_strsplit(s, " ", 3); double kb = f[1] && f[2] ? g_ascii_strtod(f[2], NULL) / 1024 : 0; char *h = g_strdup_printf(T("KroxOS %s is out"), f[1] ? f[1] : ""), *t = g_strdup_printf("%s\n\n%.0f KB", notes, kb); up_set(h, t, "Update", 1); g_free(h); g_free(t); g_strfreev(f); }
-    else if (g_str_has_prefix(s, "ready ")) up_set("The update is installed", "It starts working after a restart.", "Restart", 2);
+    else if (g_str_has_prefix(s, "ready ")) up_set(box_krox() ? "The update is here" : "The update is installed", box_krox() ? "Restart and let the daily KroxOS start once: it installs it for both kernels." : "It starts working after a restart.", "Restart", 2);
     else if (!strcmp(s, "none")) up_set("KroxOS is up to date", "", "Look again", 0);
     else if (!strcmp(s, "live")) up_set("KroxOS is not installed yet", "Updates need a place to stay. Install KroxOS from the apps menu first.", NULL, 0);
-    else if (!strcmp(s, "own")) up_set("Updates come through the other line", "The Krox kernel cannot save yet. Start KroxOS with the first line of the menu and update there; this kernel is updated along with it.", NULL, 0);
+    else if (!strcmp(s, "own")) up_set("Updates need a place to stay", "Nothing is saved on this start. Open the daily KroxOS once; it makes the space our own kernel saves in.", NULL, 0);
     else if (!strcmp(s, "offline")) up_set("The update page did not answer", "Check the internet and try again.", "Look again", 0);
     else up_set("The update was not taken", "It does not carry our signature, so nothing was installed.", "Look again", 0);
     g_strfreev(l);
@@ -172,7 +174,7 @@ static void up_line(GObject *o, GAsyncResult *r, gpointer u) {
     static char err[40]; static gboolean end; char *l = g_data_input_stream_read_line_finish_utf8(G_DATA_INPUT_STREAM(o), r, NULL, NULL); (void)u;
     if (!l) {
         g_object_unref(o); gtk_widget_hide(up_bar);
-        if (end && !err[0]) up_set("The update is installed", "It starts working after a restart.", "Restart", 2);
+        if (end && !err[0]) up_set(box_krox() ? "The update is here" : "The update is installed", box_krox() ? "Restart and let the daily KroxOS start once: it installs it for both kernels." : "It starts working after a restart.", "Restart", 2);
         else up_set("The update was not installed", !strcmp(err, "room") ? "There is no room left on the disk." : !strcmp(err, "signature") ? "It does not carry our signature, so nothing was installed." : !strcmp(err, "base") ? "This one needs a newer disc. Download KroxOS anew; your files stay." : "Check the internet and try again. Nothing was changed.", "Look again", 0);
         err[0] = 0; end = FALSE; return;
     }
