@@ -17,9 +17,9 @@ static bool blocked_all(Proc *p, int s) { EACH(i, &p->threads) if (!(OF(i, Threa
 void sig_send(Proc *p, int s, Siginfo *si) {
     if (s < 1 || s > 64 || !pre(p, s) || (ignored(p, s) && !blocked_all(p, s))) return;
     put(&p->pend, s, si); sigfd_kick(p);
-    EACH(i, &p->threads) { Thread *t = OF(i, Thread, inproc); if (!(t->mask & SIGBIT(s)) || s == SIGKILL) { if (t->state == T_SLEEP && (t->intr || s == SIGKILL)) wake_t(t); if (s != SIGKILL) break; } }
+    EACH(i, &p->threads) { Thread *t = OF(i, Thread, inproc); if (!(t->mask & SIGBIT(s)) || s == SIGKILL) { if (t->state == T_SLEEP && (t->intr || s == SIGKILL)) wake_t(t); else poke(t); if (s != SIGKILL) break; } }
 }
-void sig_send_t(Thread *t, int s, Siginfo *si) { if (s < 1 || s > 64 || !pre(t->p, s) || (ignored(t->p, s) && !(t->mask & SIGBIT(s)))) return; if (s == SIGKILL) { sig_send(t->p, s, si); return; } put(&t->pend, s, si); sigfd_kick(t->p); if (t->state == T_SLEEP && t->intr && !(t->mask & SIGBIT(s))) wake_t(t); }
+void sig_send_t(Thread *t, int s, Siginfo *si) { if (s < 1 || s > 64 || !pre(t->p, s) || (ignored(t->p, s) && !(t->mask & SIGBIT(s)))) return; if (s == SIGKILL) { sig_send(t->p, s, si); return; } put(&t->pend, s, si); sigfd_kick(t->p); if (t->state == T_SLEEP && t->intr && !(t->mask & SIGBIT(s))) wake_t(t); else poke(t); }
 void sig_group(int g, int s) { EACH(i, &procs) { Proc *p = OF(i, Proc, all); if (p->pgid == g && !p->zombie) sig_send(p, s, NULL); } }
 void sig_fault(int s, int code, u64 a) {
     Sigact *h = &cur->p->sh->a[s]; if (h->h <= 1 || cur->mask & SIGBIT(s)) { h->h = 0; cur->mask &= ~SIGBIT(s); if (cur->p->pid == 1) panic("The first program crashed: signal %d at %lx, address %lx", s, cur->regs->rip, a); extern bool sig_verbose; if (sig_verbose) kprintf("%s[%d]: signal %d at %lx, address %lx, stack %lx\n", cur->comm, cur->tid, s, cur->regs->rip, a, cur->regs->rsp); }

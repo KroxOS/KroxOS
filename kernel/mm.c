@@ -1,6 +1,7 @@
 /* Memory: page frames, small blocks, and the address space of each program. */
 #include "k.h"
 extern char _end[]; extern u64 pml4[];
+bool low_ok;      /* the page where other processors start is ordinary memory */
 /* Free frames are either in a range that was never used, or on a list that runs through the frames themselves: the only table is
    two bytes for each frame. What was freed last is given first, because it is still warm. */
 u64 mem_total, mem_free; static u16 *refs; static u64 nframes; enum { FIXED = 0xffff };      /* FIXED: not ours to count or free */
@@ -35,7 +36,7 @@ void pmm_init(u64 mb) {
     if (!at) panic("There is not enough memory to start.");
     refs = P2V(at); memset(refs, 0xff, nframes * 2);
     for (u32 i = 0; i < nr; i++) {
-        if (R(i)->type != 1) continue;
+        if (R(i)->type != 1) continue; if (R(i)->a <= 0x8000 && R(i)->a + R(i)->len >= 0x9000) low_ok = true;
         for (u64 a = UP(MAX(R(i)->a, 1ul << 20), PG); a + PG <= R(i)->a + R(i)->len; a += PG) {
             bool used = a < keep || (a >= at && a < at + need); for (int m = 0; m < nm; m++) used |= a >= mods[m][0] && a < mods[m][1];
             mem_total++; if (used || a >= (1ul << 32)) continue;
@@ -108,7 +109,8 @@ static u64 *pte(Mm *m, u64 a, bool make) {
 }
 static inline void inv(u64 a) { __asm__ volatile("invlpg (%0)" : : "r"(a) : "memory"); }
 static void reload(void) { u64 c; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(c) : : "memory"); }
-static u64 active;
+u64 mm_active;
+#define active mm_active
 void mm_use(Mm *m) { u64 c = m ? m->cr3 : (u64)pml4 - KBASE; if (c == active) return; active = c; __asm__ volatile("mov %0,%%cr3" : : "r"(c) : "memory"); }
 Mm *mm_new(void) { Mm *m = kzalloc(sizeof *m); m->ref = 1; m->cr3 = pallocz(); u64 *t = P2V(m->cr3); memcpy(t + 256, pml4 + 256, 2048); m->hint = 0x7f0000000000; return m; }
 static int find(Mm *m, u64 a) { int lo = 0, hi = m->nv; while (lo < hi) { int k = (lo + hi) / 2; if (m->v[k].e <= a) lo = k + 1; else hi = k; } return lo; } /* first that ends after a */
@@ -118,6 +120,8 @@ static void removev(Mm *m, int i) { if (m->v[i].n) node_put(m->v[i].n); memmove(
 static void split(Mm *m, u64 a) { int i = find(m, a); if (i >= m->nv || m->v[i].a >= a) return; Vma r = m->v[i]; m->v[i].e = a; r.off += a - r.a; if (r.phys) r.phys += a - r.a; r.a = a; if (r.n) node_get(r.n); insert(m, i + 1, r); }
 
 /* Walks the present entries of a range; skips whole empty tables. */
+/* Frames are given back only after every processor has forgotten where they were: until then a program there may still write to them. */
+static u64 bag[512]; static int nb; static void empty(Mm *m) { shoot(m); for (int i = 0; i < nb; i++) pput(bag[i]); nb = 0; }
 /* spread: nobody else knows this address space any more, so a long end gives way to others now and then */
 static void clear(Mm *m, u64 a, u64 e, bool spread) {
     bool many = e - a > 64 * PG; u64 *top = P2V(m->cr3);
@@ -126,10 +130,10 @@ static void clear(Mm *m, u64 a, u64 e, bool spread) {
         x = ((u64 *)P2V(ADDR(x)))[a >> 30 & 511]; if (!(x & 1)) { a = DOWN(a + (1ul << 30), 1ul << 30); continue; }
         x = ((u64 *)P2V(ADDR(x)))[a >> 21 & 511]; if (!(x & 1)) { a = DOWN(a + (1ul << 21), 1ul << 21); continue; }
         u64 *t = P2V(ADDR(x)), end = MIN(e, DOWN(a + (1ul << 21), 1ul << 21));
-        for (; a < end; a += PG) { u64 *p = &t[a >> 12 & 511]; if (*p & 1) { if (!(*p & PTE_DEV)) pput(ADDR(*p)); m->rss--; *p = 0; if (!many && m->cr3 == active) inv(a); } }
-        if (many && spread) { if (m->cr3 == active) reload(); breathe(); }
+        for (; a < end; a += PG) { u64 *p = &t[a >> 12 & 511]; if (*p & 1) { u64 f = *p; m->rss--; *p = 0; if (!many && m->cr3 == active) inv(a); if (!(f & PTE_DEV)) { if (!smp) pput(ADDR(f)); else { if (nb == 512) empty(m); bag[nb++] = ADDR(f); } } } }
+        if (many && spread) { if (m->cr3 == active) reload(); empty(m); breathe(); }
     }
-    if (many && m->cr3 == active) reload();
+    if (many && m->cr3 == active) reload(); empty(m);
 }
 i64 mm_unmap(Mm *m, u64 a, u64 len) {
     if (a & (PG - 1) || !len || a >= USER_END || len > USER_END - a) return -EINVAL;
@@ -165,15 +169,15 @@ i64 mm_protect(Mm *m, u64 a, u64 len, u32 prot) {
     if (at < e) return -ENOMEM;
     for (u64 x = a; x < e;) { u64 *p = pte(m, x, false); if (!p) { x = DOWN(x + (1ul << 21), 1ul << 21); continue; }
         if (*p & 1) { u64 v = *p & ~(PTE_NX | PTE_U); if (prot & 7) v |= PTE_U; if (!(prot & PROT_X)) v |= PTE_NX; if (!(prot & PROT_W) && v & PTE_W) v = (v & ~(u64)PTE_W); if (v != *p) { *p = v; if (m->cr3 == active) inv(x); } } x += PG; }
-    int i = find(m, a > 0 ? a - 1 : 0); while (i + 1 < m->nv && m->v[i].a <= e) { if (joins(&m->v[i], &m->v[i + 1])) { m->v[i].e = m->v[i + 1].e; removev(m, i + 1); } else i++; }
+    shoot(m); int i = find(m, a > 0 ? a - 1 : 0); while (i + 1 < m->nv && m->v[i].a <= e) { if (joins(&m->v[i], &m->v[i + 1])) { m->v[i].e = m->v[i + 1].e; removev(m, i + 1); } else i++; }
     return 0;
 }
 u64 mm_phys(Mm *m, u64 a) { u64 *p = pte(m, a, false); return p && *p & 1 ? ADDR(*p) | (a & (PG - 1)) : 0; }
 /* Unmaps pages of the image that this program did not use since the last look. They come back by a fault. */
 static void sweep(Mm *m) {
     u64 *a = P2V(m->cr3); for (int i = 0; i < 256; i++) if (a[i] & 1) { u64 *b = P2V(ADDR(a[i])); for (int j = 0; j < 512; j++) if (b[j] & 1) { u64 *c = P2V(ADDR(b[j])); for (int k = 0; k < 512; k++) if (c[k] & 1) { u64 *t = P2V(ADDR(c[k]));
-        for (int l = 0; l < 512; l++) { u64 e = t[l]; if (!(e & 1) || !(e & PTE_IMG)) continue; if (e & 0x20) t[l] = e & ~0x20ul; else { t[l] = 0; m->rss--; pput(ADDR(e)); } } } } }
-    if (m->cr3 == active) reload();
+        for (int l = 0; l < 512; l++) { u64 e = t[l]; if (!(e & 1) || !(e & PTE_IMG)) continue; if (e & 0x20) t[l] = e & ~0x20ul; else { t[l] = 0; m->rss--; if (nb == 512) empty(m); bag[nb++] = ADDR(e); } } } } }
+    if (m->cr3 == active) reload(); empty(m);
 }
 /* Makes room by dropping pages that can be read from the disc again. Only where no frame is held without a reference. */
 bool mem_want(u64 n) {
@@ -197,9 +201,9 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
     if (*p & 1) {
         if (!(*p & PTE_U)) { *p |= PTE_U; }
         if (write && !(*p & PTE_W)) { u64 old = ADDR(*p);
-            if (shared && !(*p & PTE_DEV) && v->n) { u64 now = node_page(v->n, (a - v->a + v->off) / PG, true); if (!now) return SIGBUS; sv_mapped(v->n); if (now != old) { pref(now); pput(old); } *p = now | 7 | nx; }
+            if (shared && !(*p & PTE_DEV) && v->n) { u64 now = node_page(v->n, (a - v->a + v->off) / PG, true); if (!now) return SIGBUS; sv_mapped(v->n); if (now != old) pref(now); *p = now | 7 | nx; if (now != old) { inv(a); shoot(m); pput(old); } }
             else if (shared || *p & PTE_DEV || pcount(old) == 1) *p |= PTE_W;
-            else { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; u64 n = owned(palloc()); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); pput(old); *p = n | 7 | nx; } }
+            else { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; u64 n = owned(palloc()); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); *p = n | 7 | nx; inv(a); shoot(m); pput(old); } }
         inv(a); return 0;
     }
     if (v->phys) { *p = ((v->phys & ~1ul) + (a - v->a)) | 7 | (v->phys & 1 ? 0 : 8) | nx | PTE_DEV;      /* lowest bit: plain memory, not a device */ m->rss++; return 0; }
@@ -235,7 +239,7 @@ Mm *mm_fork(Mm *o) {
             for (; a < end; a += PG, p++) { if (!(*p & 1)) continue; if (!q) q = pte(m, a, true) - (a >> 12 & 511); if (!shared) *p &= ~(u64)PTE_W; if (!(*p & PTE_DEV)) pref(ADDR(*p)); q[a >> 12 & 511] = *p; m->rss++; }
         }
     }
-    if (o->cr3 == active) reload();
+    if (o->cr3 == active) reload(); shoot(o);
     return m;
 }
 void mm_put(Mm *m) {

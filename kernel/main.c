@@ -2,10 +2,7 @@
 #include "k.h"
 char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
 extern u64 vectors[256]; void load_segs(void); void sys_entry(void), sys_entry32(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
-u64 percpu[4];                                              /* 0: kernel stack, 1: user stack */
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
-static struct __attribute__((packed)) { u32 z; u64 rsp0, rsp1, rsp2, z1, ist[7], z2; u16 z3, io; } tss;
-static u64 gdt[16]; static u8 ist_stack[8192] __attribute__((aligned(16)));
 u32 fpu_size = 512; static bool have_xsave, have_opt; static u64 xmask;
 
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
@@ -17,7 +14,7 @@ static u64 read_rtc(void) {
     if (!(b & 2) && h & 0x80) h = (h & 0x7f) % 12 + 12;
     y += 2000; u64 yy = y - (mo <= 2), mm = mo + (mo > 2 ? -3 : 9), days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + (153 * mm + 2) / 5 + d - 1 - 719468; return days * 86400 + h * 3600 + m * 60 + s;
 }
-u64 now_ns(void) { u64 t = rdtsc() - tsc0; return (u64)((unsigned __int128)t * tsc_mul >> 32); }
+u64 now_ns(void) { u64 t = rdtsc() - tsc0; if ((i64)t < 0) t = 0; return (u64)((unsigned __int128)t * tsc_mul >> 32); }
 void time_init(void) {
     /* measure the processor's clock against the old timer for 50 ms */
     outb(0x61, (inb(0x61) & 0xfd) | 1); outb(0x43, 0xb0); outb(0x42, (u8)(59659 & 255)); outb(0x42, 59659 >> 8); u64 a = rdtsc(); while (!(inb(0x61) & 0x20)) {} u64 b = rdtsc();
@@ -27,6 +24,8 @@ void time_init(void) {
 /* The clock of the processor itself (local APIC), set anew for each next moment. Without one, the old timer ticks 250 times a second. */
 static volatile u32 *la; static bool dl_msr; static u64 la_mul;
 static bool x2; static u32 la_r(u32 r) { return x2 ? (u32)rdmsr(0x800 + r / 16) : la[r / 4]; } static void la_w(u32 r, u32 v) { if (x2) wrmsr(0x800 + r / 16, v); else la[r / 4] = v; }      /* newer machines may start with it behind special registers only */
+void la_eoi(void); void la_eoi(void) { la_w(0xb0, 0); }
+void ipi(u32 apic, u32 what); void ipi(u32 apic, u32 what) { what |= 0x4000; if (x2) { __asm__ volatile("mfence"); wrmsr(0x830, (u64)apic << 32 | what); return; } la_w(0x310, apic << 24); la_w(0x300, what); for (int i = 0; i < 1000000 && la_r(0x300) & 1 << 12; i++) __asm__ volatile("pause"); }
 static void clock_init(void) {
     u32 a, b, c, d; cpuid(1, 0, &a, &b, &c, &d); if (!(d & 1 << 9)) return;
     u64 base = rdmsr(0x1b); x2 = base & 1 << 10; wrmsr(0x1b, base | 1 << 11); extern void map_regs(u64, u64); base = DOWN(base & 0xffffff000ul, PG); if (!x2) map_regs(base, PG); la = P2V(base);
@@ -49,7 +48,7 @@ void fpu_load(Thread *t) { if (have_xsave) __asm__ volatile("xrstor (%0)" : : "r
 static bool seg_ok(const Thread *t, u16 s) { return !s || s == 0x2b || s == 0x23 || s == 0x33 || ((s == 0x63 || s == 0x6b || s == 0x73) && t->tls[(s - 0x63) / 8] >> 47 & 1); }
 void seg_save(Thread *t) { __asm__ volatile("movw %%ds,%0; movw %%es,%1; movw %%fs,%2; movw %%gs,%3" : "=m"(t->sel[0]), "=m"(t->sel[1]), "=m"(t->sel[2]), "=m"(t->sel[3])); }
 /* fs and gs get their bases after this from schedule; our own gs is put right here. */
-void seg_load(Thread *t) { u16 s[4]; for (int i = 0; i < 3; i++) gdt[12 + i] = t->wow ? t->tls[i] : 0; for (int i = 0; i < 4; i++) s[i] = t->wow && seg_ok(t, t->sel[i]) ? t->sel[i] : 0; __asm__ volatile("movw %0,%%ds; movw %1,%%es; movw %2,%%fs; movw %3,%%gs" : : "r"(s[0]), "r"(s[1]), "r"(s[2]), "r"(s[3])); wrmsr(0xc0000101, (u64)percpu); }
+void seg_load(Thread *t) { u16 s[4]; Cpu *c = &cpus[me()]; for (int i = 0; i < 3; i++) cpus[me()].gdt[12 + i] = t->wow ? t->tls[i] : 0; for (int i = 0; i < 4; i++) s[i] = t->wow && seg_ok(t, t->sel[i]) ? t->sel[i] : 0; __asm__ volatile("movw %0,%%ds; movw %1,%%es; movw %2,%%fs; movw %3,%%gs" : : "r"(s[0]), "r"(s[1]), "r"(s[2]), "r"(s[3])); wrmsr(0xc0000101, (u64)c); }
 void seg_reset(void) { if (!cur->wow) return; cur->wow = false; memset(cur->sel, 0, sizeof cur->sel); memset(cur->tls, 0, sizeof cur->tls); seg_load(cur); }
 u16 seg_now(int gs) { u16 v; if (!cur->wow) return 0; if (gs) __asm__ volatile("movw %%gs,%0" : "=r"(v)); else __asm__ volatile("movw %%fs,%0" : "=r"(v)); return v; }
 static i64 set_area(u64 u) {
@@ -60,14 +59,18 @@ static i64 set_area(u64 u) {
 void net_irq(int); void usb_irq(int); bool msi_to(u32 *dest); bool msi_to(u32 *dest) { if (!la) return false; *dest = x2 ? la_r(0x20) : la_r(0x20) >> 24; return *dest < 256; }      /* where a device sends its interrupt straight to the processor */
 void pic_open(int n) { if (n >= 8) outb(0xa1, inb(0xa1) & (u8)~(1 << (n - 8))); else outb(0x21, inb(0x21) & (u8)~(1 << n)); }
 static void eoi(u64 n) { if (n >= 40) outb(0xa0, 0x20); outb(0x20, 0x20); }
-void trap_c(Regs *r) {
+static void trap_do(Regs *r);
+/* From a program, or out of the sleep of an idle processor, the lock is taken first. Towards a program user_exit gives it back. */
+void trap_c(Regs *r) { bool took = smp && !cpus[me()].held; if (took) klock(); trap_do(r); if (took && !(r->cs & 3)) kunlock(); }
+static void trap_do(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
-    if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; }
+    if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cpus[me()].tut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
         eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { la_w(0xb0, 0); tick(r); if (user && resched) schedule(); return; }
     if (n == 0x41) { la_w(0xb0, 0); usb_irq(-1); if (user && resched) schedule(); return; }
+    if (n == 0x43) { la_w(0xb0, 0); if (user && resched) schedule(); return; }
     if (n == 0xff) return; if (n == 0x80 && user) { r->rax = (u64)((u32)r->rax == 243 ? set_area((u32)r->rbx) : -ENOSYS); return; }      /* the one old call Wine makes from 64-bit code */
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
     if (n == 14 && a < USER_END && cur && cur->p->mm) {
@@ -82,16 +85,21 @@ void trap_c(Regs *r) {
     }
     panic("Trap %lu, code %lx, at %lx, address %lx, stack %lx", n, r->err, r->rip, a, r->rsp);
 }
-static void traps_init(void) {
+static void cpu_regs(Cpu *c) {
+    u64 *gdt = c->gdt; Tss *ts = &c->tss;
     gdt[1] = 0x00af9a000000ffff; gdt[2] = 0x00cf92000000ffff; gdt[4] = 0x00cffa000000ffff; gdt[5] = 0x00cff2000000ffff; gdt[6] = 0x00affa000000ffff;      /* programs: 32-bit code 0x23, data 0x2b, 64-bit code 0x33, as on Linux: Wine knows them by number */
-    u64 t = (u64)&tss; gdt[8] = (sizeof tss - 1) | (t & 0xffffff) << 16 | 0x89ul << 40 | (t >> 24 & 255) << 56; gdt[9] = t >> 32; tss.io = sizeof tss; tss.ist[0] = (u64)ist_stack + sizeof ist_stack;
-    struct __attribute__((packed)) { u16 l; u64 a; } g = { sizeof gdt - 1, (u64)gdt }, i = { sizeof idt - 1, (u64)idt }; __asm__ volatile("lgdt %0" : : "m"(g)); load_segs(); __asm__ volatile("ltr %w0" : : "r"(0x40));
-    for (int n = 0; n < 256; n++) { u64 v = vectors[n]; idt[n].lo = (u16)v; idt[n].sel = 8; idt[n].ist = n == 8 || n == 2 ? 1 : 0; idt[n].type = n == 3 || n == 4 || n == 0x80 ? 0xee : 0x8e; idt[n].mid = (u16)(v >> 16); idt[n].hi = (u32)(v >> 32); }
+    u64 t = (u64)ts; gdt[8] = (sizeof *ts - 1) | (t & 0xffffff) << 16 | 0x89ul << 40 | (t >> 24 & 255) << 56; gdt[9] = t >> 32; ts->io = sizeof *ts; ts->ist[0] = (u64)c->ist + sizeof c->ist;
+    struct __attribute__((packed)) { u16 l; u64 a; } g = { sizeof c->gdt - 1, (u64)gdt }, i = { sizeof idt - 1, (u64)idt }; __asm__ volatile("lgdt %0" : : "m"(g)); load_segs(); __asm__ volatile("ltr %w0" : : "r"(0x40));
+    extern u8 flush_ipi[]; if (!c->idx) for (int n = 0; n < 256; n++) { u64 v = n == 0x42 ? (u64)flush_ipi : vectors[n]; idt[n].lo = (u16)v; idt[n].sel = 8; idt[n].ist = n == 8 || n == 2 ? 1 : 0; idt[n].type = n == 3 || n == 4 || n == 0x80 ? 0xee : 0x8e; idt[n].mid = (u16)(v >> 16); idt[n].hi = (u32)(v >> 32); }
     __asm__ volatile("lidt %0" : : "m"(i));
-    outb(0x20, 0x11); outb(0xa0, 0x11); outb(0x21, 32); outb(0xa1, 40); outb(0x21, 4); outb(0xa1, 2); outb(0x21, 1); outb(0xa1, 1); outb(0x21, 0xe8); outb(0xa1, 0xef);   /* timer, keyboard, serial, mouse */
-    wrmsr(0xc0000081, 0x23ul << 48 | 8ul << 32); wrmsr(0xc0000082, (u64)sys_entry); wrmsr(0xc0000083, (u64)sys_entry32); wrmsr(0x174, 0); /* 32-bit code: one door that says no, and one that is shut */ wrmsr(0xc0000084, 0x47700); wrmsr(0xc0000101, 0); wrmsr(0xc0000102, (u64)percpu); wrmsr(0xc0000101, (u64)percpu);
+    if (!c->idx) { outb(0x20, 0x11); outb(0xa0, 0x11); outb(0x21, 32); outb(0xa1, 40); outb(0x21, 4); outb(0xa1, 2); outb(0x21, 1); outb(0xa1, 1); outb(0x21, 0xe8); outb(0xa1, 0xef); }   /* timer, keyboard, serial, mouse */
+    wrmsr(0xc0000081, 0x23ul << 48 | 8ul << 32); wrmsr(0xc0000082, (u64)sys_entry); wrmsr(0xc0000083, (u64)sys_entry32); wrmsr(0x174, 0); /* 32-bit code: one door that says no, and one that is shut */ wrmsr(0xc0000084, 0x47700); wrmsr(0xc0000101, 0); wrmsr(0xc0000102, (u64)c); wrmsr(0xc0000101, (u64)c);
 }
-void set_kstack(u64 top) { tss.rsp0 = top; percpu[0] = top; }
+static u64 pat;
+void cpu_up(u32 i); void cpu_up(u32 i) {          /* another processor puts itself into the same state as the first */
+    cpu_regs(&cpus[i]); wrmsr(0x277, pat); fpu_init(); if (x2) wrmsr(0x1b, rdmsr(0x1b) | 1 << 10 | 1 << 11); la_w(0xf0, 0x1ff); la_w(0x80, 0); la_w(0x350, 1 << 16); la_w(0x360, 0x400); la_w(0x3e0, 3); la_w(0x320, dl_msr ? 2 << 17 | 0x40 : 0x40);
+}
+void set_kstack(u64 top) { Cpu *c = &cpus[me()]; c->tss.rsp0 = top; c->kstack = top; }
 void acpi_init(const u8 *), acpi_off(void), acpi_reset(void);
 void power_off(void) { acpi_off(); outw(0x604, 0x2000); outw(0xb004, 0x2000); outw(0x4004, 0x3400); con_quiet = false; kprintf("\nIt is now safe to turn off the computer.\n"); for (;;) __asm__ volatile("cli; hlt"); }
 void power_reset(void) { acpi_reset(); outb(0xcf9, 2); outb(0xcf9, 6); for (volatile int i = 0; i < 10000000; i++) {} for (int i = 0; i < 100000 && inb(0x64) & 2; i++) {} outb(0x64, 0xfe); for (volatile int i = 0; i < 100000000; i++) {} struct __attribute__((packed)) { u16 l; u64 a; } z = { 0, 0 }; __asm__ volatile("lidt %0; int3" : : "m"(z)); for (;;) {} }
@@ -106,9 +114,11 @@ void kmain(u32 mb) {
         if (t[0] == 15 || (t[0] == 14 && !rsdp)) rsdp = (u8 *)(t + 2);
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
-    traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
+    cpu_regs(&cpus[0]); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
     kprintf("\033[1;31mKrox\033[0m kernel 1.3, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    sched_init();
+    { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } }
+    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

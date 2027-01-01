@@ -110,6 +110,22 @@ vectors:
     .set i, i+1
 .endr
 .text
+/* Another processor wants old translations dropped: no lock, nothing else. */
+.globl flush_ipi
+flush_ipi:
+    pushq $0; pushq $0x42
+    testb $3, 24(%rsp)
+    jz 1f
+    swapgs
+1:  PUSHR
+    cld
+    call flush_c
+    POPR
+    testb $3, 24(%rsp)
+    jz 1f
+    swapgs
+1:  addq $16, %rsp
+    iretq
 trap:
     testb $3, 24(%rsp)
     jz 1f
@@ -180,6 +196,8 @@ new_thread:
 /* ---- copies that may meet a bad address: 0, or -14 ---- */
 .globl ucopy, ucopy_end, ucopy_bad, ustr, ustr_end
 ucopy:
+    cmpq $4, %rdx                /* a word is read and written in one go: another processor may be at it */
+    je 4f
     movq %rdx, %rcx
     cmpq $64, %rdx
     jae 1f
@@ -189,6 +207,17 @@ ucopy:
     andq $7, %rcx
 1:  rep movsb
     xorl %eax, %eax
+    ret
+4:  movl (%rsi), %ecx
+    movl %ecx, (%rdi)
+    xorl %eax, %eax
+    ret
+.globl ucas
+ucas:                           /* (address, old, new) */
+    movl %esi, %eax
+    lock cmpxchgl %edx, (%rdi)
+    sete %al
+    movzbl %al, %eax
     ret
 ucopy_end:
 ustr:                           /* (k, u, max) -> length, or -36 */
@@ -217,9 +246,59 @@ load_segs:                      /* after lgdt */
     pushq $8
     pushq %rax
     lretq
+/* Where the other processors begin: copied to 0x8000, in 16-bit mode. Everything is addressed from there. */
+.section .rodata
+.globl tramp, tramp_end, tr_cr3, tr_idx, tr_sp
+tramp:
+.code16
+    cli
+    cld
+    xorw %ax, %ax
+    movw %ax, %ds
+    lgdtl (tr_gdt - tramp + 0x8000)
+    movl %cr0, %eax
+    orl $1, %eax
+    movl %eax, %cr0
+    ljmpl $0x18, $(tr32 - tramp + 0x8000)
+.code32
+tr32:
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %ss
+    movl (tr_cr3 - tramp + 0x8000), %eax
+    movl %eax, %cr3
+    movl %cr4, %eax
+    orl $0x6a0, %eax
+    movl %eax, %cr4
+    movl $0xc0000080, %ecx
+    rdmsr
+    orl $0x901, %eax
+    wrmsr
+    movl %cr0, %eax
+    andl $~0x6000000c, %eax     /* caches on, too */
+    orl $0x80010022, %eax
+    movl %eax, %cr0
+    ljmp $8, $(tr64 - tramp + 0x8000)
+.code64
+tr64:
+    movq (tr_sp - tramp + 0x8000), %rsp
+    movl (tr_idx - tramp + 0x8000), %edi
+    xorl %ebp, %ebp
+    movabsq $ap_main, %rax
+    call *%rax
+    ud2
+.align 8
+tr_gdtd: .quad 0, 0x00af9a000000ffff, 0x00cf92000000ffff, 0x00cf9a000000ffff
+tr_gdt: .short 31; .long tr_gdtd - tramp + 0x8000
+.align 8
+tr_sp: .quad 0
+tr_cr3: .long 0
+tr_idx: .long 0
+tramp_end:
 .section .bss
 .align 4096
-.globl pml4
+.globl pml4, pdpt
 pml4: .skip 4096
 pdpt: .skip 4096
 pdptk: .skip 4096

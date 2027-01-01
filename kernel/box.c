@@ -105,8 +105,8 @@ i64 box_set(Proc *p, char *s) {
             Box *b = p->box; if (k == FROZEN && x && (p == cur->p || (b && b == cur->p->box))) return -EDEADLK;
             if (k == GHOST) { if (x != 1) return -EINVAL; if ((b && b->ghost) || !p->fs || p->fs->ref > 1 || p->nthreads > 1) return -EBUSY; }      /* only before it runs, and for good */
             if (!b) { if (!(b = make())) return -ENOMEM; move(p, b); }
-            if (k == FROZEN) { b->frozen = x; if (!x) wq_wake(&b->wq); }
-            else if (k == CPU) { b->pct = x == 100 ? 0 : (u32)x; b->tok_at = now_ns(); b->tok = brim(b); wq_wake(&b->wq); timer_soon(now_ns() + 1); }
+            if (k == FROZEN) { b->frozen = x; if (x) poke_all(); else wq_wake(&b->wq); }
+            else if (k == CPU) { b->pct = x == 100 ? 0 : (u32)x; b->tok_at = now_ns(); b->tok = brim(b); wq_wake(&b->wq); timer_soon(now_ns() + 1); poke_all(); }
             else if (k == MEM) { if (x && pages < b->used) return -EBUSY; b->max = pages; }       /* less than it holds now would only kill it */
             else if (k == GHOST) { char pb[1024], *w = node_path(p->fs->cwd, pb, sizeof pb); Node *g = ghost_new(); b->ghost = node_get(g); Fs *f = p->fs, *mine = cur->p->fs; node_put(f->root); f->root = g; cur->p->fs = f; Node *c = NULL; if (w && walk(-100, w, true, &c, NULL, NULL) == 0 && c) { node_put(f->cwd); f->cwd = c; } else { node_put(f->cwd); f->cwd = node_get(g); } cur->p->fs = mine; }
             else { b->net = x; if (!x) cut_net(b); }
