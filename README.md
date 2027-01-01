@@ -16,11 +16,11 @@ Pencere yöneticisi, çubuk, animasyonlar, Dosyalar, Terminal, Ayarlar, Editör,
 ## Güncelleme
 Hazır paketler `update` dalındadır. Kurulu KroxOS'ta **Ayarlar > Güncelleme** yeter. 0.4 kullanıyorsan bir kere, KroxOS'un içindeki Terminal'de:
 
-    curl -fsSL https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update/kur.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/KroxOS/KroxOS/update/kur.sh | bash
 
 KroxOS'u USB bellekten (1.2 ya da sonrası) kullanıyorsan, yine Terminal'de:
 
-    curl -fsSL https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update/usb.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/KroxOS/KroxOS/update/usb.sh | bash
 
 Belleği yeni sürüme geçirir ve dosyaların için yer açar; sadece açıldığı USB'ye yazar.
 

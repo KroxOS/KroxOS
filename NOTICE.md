@@ -1,6 +1,6 @@
 # KroxOS © 2026-2027 BOLSNAK
 
-https://github.com/mostarbosna555-a11y/KroxOS
+https://github.com/KroxOS/KroxOS
 
 ## Türkçe (kısaca)
 KroxOS özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşullarıyla kullanabilir, değiştirebilir ve dağıtabilirsin. Tam metin [LICENSE](LICENSE) dosyasında. Hiçbir garanti verilmez.
@@ -8,7 +8,7 @@ KroxOS özgür yazılımdır: GNU Genel Kamu Lisansı sürüm 3 (GPL-3.0) koşul
 Lisansın 7. maddesine dayanan ek koşullar. Bu kodu ya da değiştirilmiş halini dağıtan herkes:
 
 1. Şu yazıyı ve bağlantıyı belgelerinde, ve programın bir "Hakkında" ekranı varsa orada da korur:
-   **"KroxOS'tan alınmıştır (BOLSNAK) - https://github.com/mostarbosna555-a11y/KroxOS"** (madde 7b)
+   **"KroxOS'tan alınmıştır (BOLSNAK) - https://github.com/KroxOS/KroxOS"** (madde 7b)
 2. Kodun aslını kendisi yazmış gibi göstermez; değiştirdiyse özgün KroxOS olmadığını belirtir. (madde 7c)
 
 İki dil arasında fark olursa aşağıdaki İngilizce metin geçerlidir.
@@ -19,7 +19,7 @@ KroxOS is free software: you can redistribute it and/or modify it under the term
 Additional terms under section 7 of that license. Anyone who conveys this code, or a work based on it:
 
 1. must preserve this attribution and link in its documentation, and in the Appropriate Legal Notices that the work displays, if it displays any:
-   **"Based on KroxOS by BOLSNAK - https://github.com/mostarbosna555-a11y/KroxOS"** (section 7b)
+   **"Based on KroxOS by BOLSNAK - https://github.com/KroxOS/KroxOS"** (section 7b)
 2. must not misrepresent the origin of the code, and must mark modified versions as different from the original KroxOS. (section 7c)
 
 ## Not covered

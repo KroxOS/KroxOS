@@ -4,7 +4,7 @@
 # start, so nothing is overwritten and the one before is still there. Only what carries our signature is taken.
 # Says: "none", "new VERSION SIZE", "live", "own", "offline", "P percent", "S done", "E what".
 set -u; export LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
-url=${KROX_UPDATE_URL:-https://raw.githubusercontent.com/mostarbosna555-a11y/KroxOS/update}
+url=${KROX_UPDATE_URL:-https://raw.githubusercontent.com/KroxOS/KroxOS/update}
 share=/usr/share/krox; [ -f "$share/update.pub" ] || share=$(dirname "$(readlink -f "$0")")
 disk=${KROX_DISK:-/run/krox/disk}; U=$disk/updates; note=/tmp/krox-update.$(id -u)
 have() { cat $share/version 2>/dev/null || echo 0.4; }
