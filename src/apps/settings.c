@@ -12,7 +12,7 @@ static GtkWidget *win, *stack, *wifi_list, *wifi_note, *vol, *vol_note, *mute, *
 typedef void (*Done)(gboolean, const char *, gpointer); typedef struct { Done f; gpointer u; } Call;
 static void ran(GObject *o, GAsyncResult *r, gpointer p) {
     Call *c = p; char *out = NULL, *err = NULL; gboolean ok = g_subprocess_communicate_utf8_finish(G_SUBPROCESS(o), r, &out, &err, NULL) && g_subprocess_get_successful(G_SUBPROCESS(o));
-    if (c->f) c->f(ok, ok ? out : err ? err : "", c->u);
+    if (c->f) c->f(ok, ok || !err || !*err ? out ? out : "" : err, c->u);
     g_free(out); g_free(err); g_free(c); g_object_unref(o);
 }
 static void run(Done f, gpointer u, const char *const *argv) {
@@ -165,7 +165,7 @@ static void got_up(gboolean ok, const char *o, gpointer u) {
     else if (!strcmp(s, "none")) up_set("KroxOS is up to date", "", "Look again", 0);
     else if (!strcmp(s, "live")) up_set("KroxOS is not installed yet", "Updates need a place to stay. Install KroxOS from the apps menu first.", NULL, 0);
     else if (!strcmp(s, "own")) up_set("Updates need a place to stay", "Nothing is saved on this start. Open the daily KroxOS once; it makes the space our own kernel saves in.", NULL, 0);
-    else if (!strcmp(s, "offline")) up_set("The update page did not answer", "Check the internet and try again.", "Look again", 0);
+    else if (strcmp(s, "E signature")) up_set("The update page did not answer", "Check the internet and try again.", "Look again", 0);
     else up_set("The update was not taken", "It does not carry our signature, so nothing was installed.", "Look again", 0);
     g_strfreev(l);
 }
