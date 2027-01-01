@@ -52,25 +52,25 @@ install)
     [ -x $U/new/root/usr/bin/krox-update ] && [ "$(cat $U/new/root/usr/share/krox/version)" = "$V" ] || { rm -rf "${U:?}/new"; echo "E signature"; exit 1; }
     echo "P 90"; sync
     old=$(cat $U/current 2>/dev/null); rm -rf "${U:?}/$V"; mv $U/new "$U/$V"
-    # the parts GRUB reads: written beside, then swapped; the kernel before stays in the menu
-    n=$U/$V; for x in kernel:krox/kernel extra.img:krox/extra.img initrd-krox.img:live/initrd-krox.img grub.cfg:boot/grub/grub.cfg; do
-        a=$n/${x%%:*} b=$disk/${x#*:}; [ -f "$a" ] || continue; [ "${x%%:*}" = kernel ] && ! cmp -s "$a" "$b" && cp "$b" "$b.old"
+    # the parts GRUB reads: written beside, then swapped; the kernel before stays in the menu. On a stick they lie on its FAT partition
+    n=$U/$V B=$disk; [ -f "$disk/krox/usb" ] && { B=${KROX_CD:-/run/krox/cd}; [ -f "$n/grub-usb.cfg" ] && cp "$n/grub-usb.cfg" "$n/grub.cfg"; }; for x in kernel:krox/kernel extra.img:krox/extra.img initrd-krox.img:live/initrd-krox.img grub.cfg:boot/grub/grub.cfg; do
+        a=$n/${x%%:*} b=$B/${x#*:}; [ -f "$a" ] || continue; [ "${x%%:*}" = kernel ] && ! cmp -s "$a" "$b" && cp "$b" "$b.old"
         cp "$a" "$b.new" && cmp -s "$a" "$b.new" || { echo "E room"; exit 1; }; sync; mv "$b.new" "$b"; done
     echo "$old" > $U/previous; echo 0 > $U/trial; touch $U/clean; rm -f $U/bad; echo "$V" > $U/current.new; sync; mv $U/current.new $U/current; sync
     for d in "$U"/[0-9]*; do case ${d##*/} in "$V"|"$old") ;; *) rm -rf "${d:?}" ;; esac; done
-    "$U/$V/root/usr/bin/krox-store" make "$disk" >/dev/null 2>&1       # the space in which our own kernel saves
+    [ -f "$disk/krox/usb" ] || "$U/$V/root/usr/bin/krox-store" make "$disk" >/dev/null 2>&1       # the space in which our own kernel saves
     echo "P 100"; echo "S done" ;;
 back) # to the version before, at the next start
     [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" back
     [ -f $U/current ] || exit 1; cat $U/current > $U/bad; cp $U/previous $U/current; : > $U/previous; rm -f $U/trial; touch $U/clean; sync ;;
 started) # the desktop stands: this version is good, and so is the state it stands on
     [ -d "$U" ] || [ -d "$U/../time" ] || exit 0; [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" started
-    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync
-    [ "$(uname -s)" = Krox ] || { setsid nice -n 19 krox-share "$disk" </dev/null >/dev/null 2>&1 & } ;;
+    rm -f "${U:?}/trial"; if [ -d "$U/../time" ]; then echo 0 > "$U/../time/starts"; [ -n "${KROX_DISK:-}" ] || { [ -f "$disk/krox/usb" ] || krox-store make "$disk"; krox-snap auto; } >/dev/null 2>&1; fi; sync
+    [ "$(uname -s)" = Krox ] || [ -f "$disk/krox/usb" ] || { setsid nice -n 19 krox-share "$disk" </dev/null >/dev/null 2>&1 & } ;;
 watch) # with the session: looks after a while, then a few times a day; the bar shows what is in the note
     sleep 25; pgrep -x krox-wm >/dev/null && pgrep -x krox-bar >/dev/null && { "$0" started; [ -f "$U/../time/healed" ] && krox-snap healed; grep -q "taken over" /run/krox/merge 2>/dev/null && krox-say "Krox'ta yaptıkların burada" "Dosyaların iki çekirdekte de aynı"; }
     # krox-share works in the background the first time; the person is told when our own kernel has what it needs
-    [ "$(uname -s)" = Krox ] || [ ! -d "$disk/krox" ] || [ -f "$disk/krox/win/.version" ] || (for _ in $(seq 360); do sleep 5; [ -f "$disk/krox/win/.version" ] && { krox-say "32-bit .exe'ler Krox'ta da hazır" "Krox çekirdeğini açtığında artık çalışırlar"; break; }; done) &
+    [ "$(uname -s)" = Krox ] || [ ! -d "$disk/krox" ] || [ -f "$disk/krox/usb" ] || [ -f "$disk/krox/win/.version" ] || (for _ in $(seq 360); do sleep 5; [ -f "$disk/krox/win/.version" ] && { krox-say "32-bit .exe'ler Krox'ta da hazır" "Krox çekirdeğini açtığında artık çalışırlar"; break; }; done) &
     if [ -f "$S/index" ]; then # fetched on our own kernel
         r=$(KROX_UPDATE_URL="file://$S" "$0" install | tail -1); rm -rf "${S:?}"; [ "$r" = "S done" ] && newer "$(cat $U/current 2>/dev/null)" "$(have)" && krox-say "Güncelleme hazır: KroxOS $(cat $U/current)" "Yeniden başlatınca iki çekirdekte de yeni sürüm açılır" "Yeniden başlat" "systemctl reboot"; fi
     while :; do place >/dev/null || exit 0; r=$("$0" check | head -1); case $r in new*|ready*) echo "$r" > "$note" ;; none) rm -f "$note" ;; esac; sleep 14400; done ;;

@@ -1,7 +1,7 @@
-version=1.2
+version=1.3
 base=0.4
-file=krox-1.2.tar.zst
-size=4586335
-sha256=c80ec8c4ac5a50ffbfabe09a2b3228fc7fdead6f957a7b272bb1f19c371ccb58
-tr=KroxOS 1.2: 32-bit .exe programlar ve kurulum sihirbazları artık kendi çekirdeğimiz Krox'ta da açılıyor. Güncellemeden sonra günlük KroxOS'u bir kere açıp bir iki dakika bekle, parçaları kendisi hazırlar (diskte 1,6 GB). Kurduğun Windows programları arama kutusundan artık gerçekten açılıyor.
-en=KroxOS 1.2: 32-bit .exe programs and installers now open on our own Krox kernel too. After the update start the daily KroxOS once and give it a minute or two, it gets the parts ready by itself (1.6 GB on the disk). Windows programs you installed now really open from the search box.
+file=krox-1.3.tar.zst
+size=13050134
+sha256=daa626b3b16ddd75f7233db480862754bae0b2f5bf58701eb0df34a8da37b44d
+tr=KroxOS 1.3: Ayarlar'da artık her şey var (pencereler, touchpad, pil, parlaklık, Bluetooth, izinler, Zaman Makinesi, depolama, arama). Gerçek bir antivirüs geldi: indirdiklerine kendisi bakar, bulduğunu karantinaya alır. Odak modundan fareyi en üste götürerek ya da Windows tuşu + M ile çıkılır. Laptopun ses ve parlaklık tuşları çalışır. USB bellekten çalışan KroxOS yaptıklarını artık saklayabilir.
+en=KroxOS 1.3: Settings has everything now (windows, touchpad, battery, brightness, Bluetooth, permissions, time machine, storage, search). A real antivirus: it looks at what you download and puts what it finds into quarantine. Leave zen with the mouse at the upper edge or Windows key + M. The sound and brightness keys of a laptop work. KroxOS on a USB stick can keep what you do.
