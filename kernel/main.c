@@ -52,7 +52,7 @@ void trap_c(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
     if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
-        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
+        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { LA(0xb0) = 0; tick(r); if (user && resched) schedule(); return; }
     if (n == 0xff) return;
@@ -93,7 +93,7 @@ void kmain(u32 mb) {
     }
     traps_init(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); clock_init();
     kprintf("\033[1;31mKrox\033[0m kernel 1.1, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void); net_init(); }
+    sched_init(); fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

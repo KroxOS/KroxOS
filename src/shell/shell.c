@@ -56,7 +56,7 @@ int main(void) {
     char dd[600]; snprintf(dd, sizeof dd, "%s/Desktop", getenv("HOME") ? getenv("HOME") : ""); int ino = inotify_init1(IN_NONBLOCK | IN_CLOEXEC); if (ino >= 0) inotify_add_watch(ino, dd, IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
     long mouse = ButtonPressMask | ButtonReleaseMask | PointerMotionMask | LeaveWindowMask; pane_make(&bar, false, mouse, "KroxBar"); pane_make(&dock, false, mouse, "KroxDock"); pane_make(&pal, true, mouse | KeyPressMask, "KroxPalette"); pane_make(&ctl, true, mouse, "KroxCentre"); pane_make(&hud, true, 0, "KroxHud"); pane_make(&msg, true, ButtonPressMask, "KroxNote");
     XShapeCombineRectangles(d, hud.w, ShapeInput, 0, 0, NULL, 0, ShapeSet, 0); XChangeProperty(d, bar.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1); XChangeProperty(d, dock.w, a_type, XA_ATOM, 32, PropModeReplace, (unsigned char *)&a_dock, 1);
-    if (pipe2(idx_pipe, O_NONBLOCK | O_CLOEXEC)) return 1; mode_ = (int)prop1(root, a_mode, 0); desk_ = (int)prop1(root, a_cur, 0); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && strcmp(un.sysname, "Krox"); }
+    if (pipe2(idx_pipe, O_NONBLOCK | O_CLOEXEC)) return 1; mode_ = (int)prop1(root, a_mode, 0); desk_ = (int)prop1(root, a_cur, 0); { struct utsname un; sound = !access("/usr/bin/wpctl", X_OK) && !uname(&un) && (strcmp(un.sysname, "Krox") || !access("/dev/krox-volume", W_OK)); }
     arrange(); XMapWindow(d, desk); read_wins(); look_around(); radar_read(); panels(); if (prop1(root, a_hud, 0)) hud_set(true); idx_refresh();
     clip_init();
     long tick = 0; bool dirty = true, db = true, dc = false, dp = false, said = false; double hud_t = 0; time_t radar_m = 0;
