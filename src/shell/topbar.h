@@ -37,7 +37,7 @@ static void bar_click(XButtonEvent *e) {
     if (h->id == B_VOL && (e->button == 4 || e->button == 5)) { spawn(e->button == 4 ? "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" : "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"); usleep(30000); vol_ask(); return; }
     if ((h->id == B_DESK || h->id == B_NONE) && (e->button == 4 || e->button == 5)) { tell(root, a_cur, desk_ + (e->button == 4 ? -1 : 1), 0); return; } if (e->button != 1) return;
     switch (h->id) {
-    case B_MENU: pal_open(""); break; case B_MODE: tell(root, a_do, 4, 0); break; case B_DESK: tell(root, a_cur, h->arg, 0); break;
+    case B_MENU: pal_open(""); break; case B_MODE: tell(root, a_do, 5, mode_ == 0); break; /* between free and tiled; zen has to be asked for by name */ case B_DESK: tell(root, a_cur, h->arg, 0); break;
     case B_LAYOUT: { XkbStateRec s; if (XkbGetState(d, XkbUseCoreKbd, &s) == Success) XkbLockGroup(d, XkbUseCoreKbd, s.locked_group ? 0 : 1); break; }
     case B_VOL: spawn("exec krox-settings sound"); break; case B_NET: spawn("exec krox-settings wifi"); break; case B_UPD: spawn("exec krox-settings update"); break; case B_CLOCK: case B_CTL: case B_LOAD: ctl_open(0); break; case B_RADAR: ctl_open(1); break; default: break; }
 }

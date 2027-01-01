@@ -7,10 +7,12 @@ renice -n -10 -p "$(pgrep -x Xorg | head -1)" >/dev/null 2>&1        # the scree
 # the guard is looked after too: if it falls, the next one takes over what still runs
 { n=0; until krox-guard run || [ $n -gt 50 ]; do n=$((n + 1)); [ $n -gt 5 ] && sleep 1; done; } &
 cut -d' ' -f1 /proc/uptime > /tmp/krox-ready
-kb=$(cat "$HOME/.config/krox/keyboard" 2>/dev/null); setxkbmap -layout "${kb:-tr,us}" 2>/dev/null; xset -b s 900 dpms 900 900 900 2>/dev/null
+krox-hw apply >/dev/null 2>&1 &
+kb=$(cat "$HOME/.config/krox/keyboard" 2>/dev/null); setxkbmap -layout "${kb:-tr,us}" 2>/dev/null; krox-idle 2>/dev/null
 systemctl --user import-environment DISPLAY XAUTHORITY 2>/dev/null
 [ -x "$HOME/.krox-start" ] && "$HOME/.krox-start" &
 krox-preload &
 krox-update watch >/dev/null 2>&1 &
+[ -d "$HOME/.local/share/krox/av/db" ] && ls "$HOME/.local/share/krox/av/db" | grep -q . && krox-av watch >/dev/null 2>&1 &
 [ -d /run/krox/cd/krox/boot ] && krox-setup --auto &
 wait

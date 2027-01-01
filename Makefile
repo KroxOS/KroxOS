@@ -5,7 +5,7 @@ X := $(shell pkg-config --cflags --libs x11 xext xrandr cairo-xlib pangocairo gd
 G := $(shell pkg-config --cflags --libs gtk+-3.0)
 V := $(shell pkg-config --cflags --libs vte-2.91)
 C := $(shell pkg-config --cflags --libs x11 xext xcomposite xdamage xfixes xrender)
-BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit build/krox-show build/krox-app build/krox-store
+BINS := build/krox-power build/krox-comp build/krox-tasks build/krox-wm build/krox-bar build/krox-run build/krox-files build/krox-term build/krox-settings build/krox-shot build/krox-setup build/krox-box build/krox-do build/krox-splash build/krox-snapcopy build/krox-guard build/krox-gate build/krox-bench build/krox-edit build/krox-show build/krox-app build/krox-store build/krox-hw
 SDKF := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -fno-pic -fno-builtin -static -no-pie -nostdlib -Wl,-z,noseparate-code,-z,noexecstack,--build-id=none -s
 APPS := sekme hesap
 all: $(BINS) $(APPS:%=build/apps/%/app)
@@ -25,7 +25,7 @@ build/krox-files: src/apps/files.c src/common/box.h src/common/guard.h src/apps/
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
 build/krox-term: src/apps/term.c src/apps/theme.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(V)
-build/krox-settings: src/apps/settings.c src/apps/theme.h | build
+build/krox-settings: src/apps/settings.c src/apps/pages.h src/apps/theme.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G)  -lm
 build/krox-setup: src/apps/setup.c src/apps/theme.h src/common/tr.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(G) -lm
@@ -35,6 +35,8 @@ build/krox-do: src/tools/do.c src/common/theme_data.h | build
 	$(CC) $(CFLAGS) -o $@ $< -lX11
 build/krox-snapcopy: src/tools/snapcopy.c | build
 	$(CC) $(CFLAGS) -o $@ $<
+build/krox-hw: src/tools/hw.c | build
+	$(CC) $(CFLAGS) -o $@ $< -lX11 -lXi
 build/krox-bench: src/tools/bench.c | build
 	$(CC) $(CFLAGS) -o $@ $< -lpthread
 build/krox-edit: src/apps/edit.c src/apps/theme.h src/common/tr.h src/common/box.h src/common/guard.h | build
