@@ -46,5 +46,8 @@ Disk kalıbı, root olarak ve tercihen sanal makinede:
 ## Gerçek diske dokunma
 Kurulum sadece seri numarası `KROXDISK` olan boş sanal diski kabul eder. CD ya da USB'den açılınca kaydettiklerin kapatınca silinir.
 
+## Lisans
+© 2026-2027 BOLSNAK. [GPL-3.0](LICENSE): kullan, değiştir, dağıt. Dağıtırsan kodunu aç ve "KroxOS'tan alınmıştır" yazısını bağlantısıyla koru; ek koşullar [NOTICE.md](NOTICE.md) dosyasında.
+
 ## Yazı tipleri
 Barlow Semi Condensed ve JetBrains Mono, SIL Open Font License 1.1 (`assets/fonts`).
