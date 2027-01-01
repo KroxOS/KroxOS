@@ -202,7 +202,7 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
             else { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; u64 n = owned(palloc()); u64 c = 512; void *d = P2V(n), *s = P2V(old); __asm__ volatile("rep movsq" : "+D"(d), "+S"(s), "+c"(c) : : "memory"); pput(old); *p = n | 7 | nx; } }
         inv(a); return 0;
     }
-    if (v->phys) { *p = (v->phys + (a - v->a)) | 7 | 8 | nx | PTE_DEV; m->rss++; return 0; }
+    if (v->phys) { *p = ((v->phys & ~1ul) + (a - v->a)) | 7 | (v->phys & 1 ? 0 : 8) | nx | PTE_DEV;      /* lowest bit: plain memory, not a device */ m->rss++; return 0; }
     if ((!v->n || write) && !v->phys) { int q = box_need(may_sleep); if (q) return q < 0 ? 0 : q; }
     if (!v->n) { *p = owned(pallocz()) | 5 | (v->prot & PROT_W ? PTE_W : 0) | nx; m->rss++; return 0; }
     u64 idx = (a - v->a + v->off) / PG; if (idx * PG >= UP(v->n->size, PG)) return SIGBUS;
