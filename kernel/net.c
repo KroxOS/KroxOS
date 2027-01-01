@@ -63,6 +63,12 @@ static bool e_init(u64 bar) {
     tx_slot = e_slot; tx_go = e_go; tx_tell = e_tell; rx_poll = e_poll; irq_mine = e_mine; return true;
 }
 
+/* ---- a phone, or another network device on USB (usb.c does the wires) ---- */
+enum { US = 32, UH = 64 }; static u32 un, uflying; void usb_net_send(u8 *frame, u32 len), usb_net_go(void), usb_events(void);
+static u8 *u_slot(void) { return uflying >= US ? NULL : txbuf + un % US * BUF + UH; } static void u_go(u32 len) { un++; uflying++; dirty = true; usb_net_send(txbuf + (un - 1) % US * BUF + UH, len); }
+static bool u_mine(void) { return false; } static bool on_usb;
+void net_usb_in(u8 *p, u32 n) { if (on_usb && n >= 14 && n <= 1514) eth_in(p, n); } void net_usb_sent(void) { if (uflying) uflying--; }
+
 /* ---- finding them ---- */
 static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
 static void pw(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); }
@@ -238,6 +244,10 @@ static void eth_in(u8 *f, u32 n) {
     }
 }
 static void work(void) { rx_poll(); if (!lempty(&tcbs)) tcp_acks(); flush(); }
+/* A device came. It takes over when there is no card, or when the card has no address (no cable). */
+bool net_usb_up(const u8 *m) { if (have && net_ip) return false; memcpy(mac, m, 6); un = uflying = 0; on_usb = have = true; irq = -1; tx_slot = u_slot; tx_go = u_go; tx_tell = usb_net_go; rx_poll = usb_events; irq_mine = u_mine; memset(arps, 0, sizeof arps); net_ip = mask = gate = 0; dst_ = dtry = 0; dnext = now_ns() + 200000000; net_at = dnext; timer_soon(net_at); return true; }
+void net_usb_down(void) { if (!on_usb) return; on_usb = have = false; net_ip = mask = gate = 0; dnext = 0; EACH(i, &tcbs) tcp_end(OF(i, Tcb, l), ECONNRESET); }
+void net_usb_work(void) { if (on_usb) work(); }
 void net_irq(int n) { if (have && n == irq && irq_mine()) work(); }
 /* The next moment this file has to do something by itself; packets come by interrupt. */
 u64 net_next(void) { return have ? net_at : ~0ul; }
@@ -262,7 +272,7 @@ static i64 g_tcp(Node *n, char *b, size_t m) { (void)n; int k = snprintf(b, m, "
 static i64 g_oper(Node *n, char *b, size_t m) { (void)n; return snprintf(b, m, "%s\n", net_ip ? "up" : "down"); }
 void net_init(void) {
     li(&tcbs); extern void pic_open(int); { char *o = cmdline; while (*o && strncmp(o, "netdrop=", 8)) o++; if (*o) for (o += 8; *o >= '0' && *o <= '9'; o++) drop = drop * 10 + (u32)(*o - '0'); } rxbuf = P2V(pcontig(NBUF * BUF / PG)); txbuf = P2V(pcontig(NBUF * BUF / PG)); xid = (u32)rnd(); pci_scan(0, 0); mkgen("/proc/net/dev", g_dev); mkgen("/proc/net/route", g_route); mkgen("/proc/net/tcp", g_tcp); mktext("/proc/net/if_inet6", ""); mktext("/proc/net/udp", ""); mktext("/proc/net/tcp6", ""); mktext("/proc/net/udp6", "");
-    if (!have) return; mkgen("/sys/class/net/eth0/operstate", g_oper); mkgen("/sys/class/net/eth0/carrier", g_oper); mktext("/sys/class/net/eth0/type", "1\n");
+    mkgen("/sys/class/net/eth0/operstate", g_oper); mkgen("/sys/class/net/eth0/carrier", g_oper); mktext("/sys/class/net/eth0/type", "1\n");
     Node *e; if (!walk(-100, "/etc", true, &e, NULL, NULL)) { Node *old = dir_find(e, "resolv.conf", 11); if (old) EACH(i, &e->kids) { Dent *x = OF(i, Dent, sib); if (!strcmp(x->name, "resolv.conf")) dir_del(x); } resolv = node_new(S_REG | 0644); dir_add(e, "resolv.conf", resolv); node_put(e); }
-    if (irq > 0 && irq < 16) pic_open(irq); dnext = now_ns(); net_at = dnext;
+    if (!have || on_usb) return; if (irq > 0 && irq < 16) pic_open(irq); dnext = now_ns(); net_at = dnext;
 }
