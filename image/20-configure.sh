@@ -12,7 +12,7 @@ install -Dm644 -t "$R/usr/share/fonts/truetype/krox" "$top"/assets/fonts/*
 [ ! -e "$R/usr/sbin/policy-rc.d" ] || unlink "$R/usr/sbin/policy-rc.d"
 C() { chroot "$R" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 "$@"; }
 echo kroxos > "$R/etc/hostname"; printf '127.0.0.1 localhost kroxos\n::1 localhost\n' > "$R/etc/hosts"
-sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="KroxOS 1.3"/; s/^NAME=.*/NAME="KroxOS"/' "$R/usr/lib/os-release"
+sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME="KroxOS 1.4"/; s/^NAME=.*/NAME="KroxOS"/' "$R/usr/lib/os-release"
 echo 'en_US.UTF-8 UTF-8' > "$R/etc/locale.gen"; C locale-gen >/dev/null; echo LANG=en_US.UTF-8 > "$R/etc/default/locale"
 C ln -sf /usr/share/zoneinfo/Europe/Istanbul /etc/localtime; echo Europe/Istanbul > "$R/etc/timezone"
 printf 'XKBMODEL="pc105"\nXKBLAYOUT="tr"\nXKBVARIANT=""\nXKBOPTIONS=""\n' > "$R/etc/default/keyboard"

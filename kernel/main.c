@@ -115,7 +115,7 @@ void kmain(u32 mb) {
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
     cpu_regs(&cpus[0]); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
-    kprintf("\033[1;31mKrox\033[0m kernel 1.3, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
+    kprintf("\033[1;31mKrox\033[0m kernel 1.4, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init();
     { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } }
     fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }

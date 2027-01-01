@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""KroxOS-1.3-USB.zip yapar: bilgisayardaki kroxos-0.4.iso + yanindaki ek.tar.gz.
+"""KroxOS-1.4-USB.zip yapar: bilgisayardaki kroxos-0.4.iso + yanindaki ek.tar.gz.
 Kullanim: python3 paket-yap.py [ISO]      Sadece kendi klasorune yazar."""
 import glob, hashlib, json, os, struct, sys, tarfile, zipfile
 here = os.path.dirname(os.path.abspath(__file__)); home = os.path.expanduser('~')
-OUT = os.path.join(here, 'KroxOS-1.3-USB.zip')
+OUT = os.path.join(here, 'KroxOS-1.4-USB.zip')
 iso = sys.argv[1] if len(sys.argv) > 1 else None
 if not iso:
     c = [p for d in (here, home + '/İndirilenler', home + '/Downloads', home) for k in ('', '/*', '/*/*') for p in glob.glob(d + k + '/[kK]rox[oO][sS]*.iso')]
