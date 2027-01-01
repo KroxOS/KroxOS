@@ -1,0 +1,21 @@
+/* ACPI: the few things we need from the tables of the firmware: how to switch the machine off, how to start it anew, and which processors
+   there are. The little programs inside the tables (AML) are not run; the one number needed from them is found by its name. */
+#include "k.h"
+void *see(u64 phys, u64 len); static u32 pm1a, pm1b, smi; static u8 en, sa, sb, rv, rk; static bool s5; static u64 ra, rsdt; static bool wide; u8 cpu_ids[64]; int ncpu_found;
+typedef struct __attribute__((packed)) { char sig[4]; u32 len; u8 rev, sum; char oem[6], tab[8]; u32 orev, cid, crev; } Tab;
+static u32 r4(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; } static u64 r8(const u8 *p) { u64 v; memcpy(&v, p, 8); return v; }
+static bool good(const u8 *p, u32 n) { u8 s = 0; while (n--) s = (u8)(s + *p++); return !s; }
+static u8 *table(u64 at) { if (!at) return NULL; Tab *t = see(at, sizeof *t); if (t->len < sizeof *t || t->len > 4u << 20) return NULL; t = see(at, t->len); return good((u8 *)t, t->len) ? (u8 *)t : NULL; }
+static u8 *find(const char *sig) { u8 *r = table(rsdt); if (!r) return NULL; u32 w = wide ? 8 : 4; for (u32 o = sizeof(Tab); o + w <= ((Tab *)r)->len; o += w) { u8 *t = table(wide ? r8(r + o) : r4(r + o)); if (t && !memcmp(t, sig, 4)) return t; } return NULL; }
+void acpi_init(const u8 *rsdp) {
+    if (!rsdp || memcmp(rsdp, "RSD PTR ", 8) || !good(rsdp, 20)) return; wide = rsdp[15] >= 2 && r8(rsdp + 24); rsdt = wide ? r8(rsdp + 24) : r4(rsdp + 16);
+    u8 *m = find("APIC"); if (m) { u32 n = ((Tab *)m)->len; for (u32 o = 44; o + 2 <= n && m[o + 1] >= 2 && o + m[o + 1] <= n; o += m[o + 1]) { if (m[o] == 0 && m[o + 1] >= 8 && m[o + 4] & 1 && ncpu_found < 64) cpu_ids[ncpu_found++] = m[o + 3]; if (m[o] == 9 && m[o + 1] >= 16 && m[o + 8] & 1 && r4(m + o + 4) < 255 && ncpu_found < 64) cpu_ids[ncpu_found++] = (u8)r4(m + o + 4); } }
+    u8 *f = find("FACP"); if (!f) return; u32 n = ((Tab *)f)->len; if (n < 116) return; smi = r4(f + 48); en = f[52]; pm1a = r4(f + 64); pm1b = r4(f + 68); if (n >= 129 && r4(f + 112) & 1u << 10) { rk = f[116]; ra = r8(f + 120); rv = f[128]; }
+    u8 *d = table(n >= 148 && r8(f + 140) ? r8(f + 140) : r4(f + 40)); if (!d) return; u32 dn = ((Tab *)d)->len;
+    for (u32 o = sizeof(Tab); o + 16 < dn; o++) { if (memcmp(d + o, "_S5_", 4) || d[o + 4] != 0x12 || !(d[o - 1] == 8 || (d[o - 1] == '\\' && d[o - 2] == 8))) continue; u8 *p = d + o + 5; p += (*p >> 6) + 1; p++; u8 v[2]; for (int i = 0; i < 2; i++) { if (*p == 0x0a) p++; v[i] = *p++; } sa = v[0] & 7; sb = v[1] & 7; s5 = pm1a; break; }
+}
+void acpi_off(void) {
+    if (!s5) return; if (smi && en && !(inw(pm1a) & 1)) { outb((u16)smi, en); for (u64 e = rdtsc() + tsc_khz * 2000; !(inw(pm1a) & 1) && rdtsc() < e;) {} }
+    u16 a = (u16)((inw(pm1a) & ~0x3c00) | sa << 10), b = pm1b ? (u16)((inw(pm1b) & ~0x3c00) | sb << 10) : 0; outw((u16)pm1a, a); if (pm1b) outw((u16)pm1b, b); outw((u16)pm1a, a | 1 << 13); if (pm1b) outw((u16)pm1b, b | 1 << 13); for (u64 e = rdtsc() + tsc_khz * 2000; rdtsc() < e;) {}
+}
+void acpi_reset(void) { if (!ra) return; if (rk == 1) outb((u16)ra, rv); else if (rk == 0) { extern void map_regs(u64, u64); map_regs(ra, 1); *(volatile u8 *)P2V(ra) = rv; } for (u64 e = rdtsc() + tsc_khz * 200; rdtsc() < e;) {} }
