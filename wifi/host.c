@@ -23,7 +23,23 @@ dma_addr_t dma_in(void *p, size_t n, bool to) { (void)to; u8 *b = p; if (b < are
 int host_cfg(bool w, unsigned off, unsigned n, u32 *v) { if (off + n > 4096) return -EINVAL; if (pretend) { if (w) memcpy(fake_cfg + off, v, n); else { *v = 0; memcpy(v, fake_cfg + off, n); } return 0; } ssize_t r = w ? pwrite(dev, v, n, (off_t)(cfg_at + off)) : (*v = 0, pread(dev, v, n, (off_t)(cfg_at + off))); return r == (ssize_t)n ? 0 : -EIO; }
 void *host_bar(int n, size_t *l) { if (n != 2) { *l = 0; return NULL; } *l = bar_len; return bar; }
 /* The card that is not there: knows its address and agrees to everything. */
-u32 pretend_read(const volatile void *p) { size_t o = (size_t)((const u8 *)p - (u8 *)bar); u32 v = *(const volatile u32 *)p; static const u8 fuse[] = { 0, 0, 0, 0, 0x38, 0x08, 2, 0, 0, 0xaa, 0xbb, 1, 0x35, 0x9d, 1, 1 }; if (o == 0x30) { u32 a = v >> 16 & 0x7ff; return (v & ~0xffu) | 1u << 29 | (a < sizeof fuse ? fuse[a] : 0xff); } return v; }
+u32 pretend_read(const volatile void *p) { size_t o = (size_t)((const u8 *)p - (u8 *)bar); u32 v = *(const volatile u32 *)p; static const u8 fuse[] = { 0, 0, 0, 0, 0x38, 0x08, 2, 0, 0, 0xaa, 0xbb, 1, 0x35, 0x9d, 1, 1 }; if (o == 0x30) { u32 a = v >> 16 & 0x7ff; return (v & ~0xffu) | 1u << 29 | (a < sizeof fuse ? fuse[a] : 0xff); }
+    /* what it can do: one stream each way */ if (o == 0x8164) return v | 1; if (o == 0x8150) return 3 | 4 << 8 | 1 << 16; if (o == 0x8154) return 1; if (o == 0x815c) return 1 << 8 | 1 << 16;
+    /* pages: all free */ if (o == 0x8a9c) { u32 m = *(u32 *)((u8 *)bar + 0x8a94) & 0x1fff; return m | m << 16; }
+    return v; }
+/* Rings to the card: everything handed over has been taken at once. */
+void pretend_write16(u16 v, volatile void *p) { size_t o = (size_t)((u8 *)p - (u8 *)bar); if ((o >= 0x1058 && o <= 0x1080) || o == 0x137c || o == 0x1380) ((volatile u16 *)p)[1] = v; }
+/* A packet arrives: a header of the card (long form), then the frame. */
+static void pretend_rx(const u8 *f, u32 n, int type, u32 w3) {
+    u8 *r = bar; u32 ring = *(u32 *)(r + 0x1100), num = *(u16 *)(r + 0x1020); u16 *ix = (u16 *)(r + 0x1050); if (ring < IOVA || ring >= IOVA + ARENA || !num) return; u32 hw = ix[1] % num; if ((hw + 1) % num == ix[0]) return;
+    struct { u16 size, tag; u32 at; } __attribute__((packed)) *bd = (void *)(arena + (ring - IOVA) + hw * 8); if (bd->at < IOVA || bd->at >= IOVA + ARENA || bd->size < n + 36) return; u32 *d = (u32 *)(arena + (bd->at - IOVA)); memset(d, 0, 36); d[0] = (n + 36) | 3u << 14; d[1] = n | (u32)type << 24 | 1u << 31; static u32 burst; d[2] = 4u << 16 | (++burst & 7) << 4; d[4] = w3; memcpy(d + 9, f, n); ix[1] = (u16)((hw + 1) % num); *(u32 *)(r + 0x10b4) |= 1;
+}
+/* Three networks nobody has, then rubbish: what the air brings must never break us. */
+int pretend_bad; static void pretend_air(void) {
+    static u64 next; static u32 k; if (now_us() < next) return; next = now_us() + 3000; u8 f[600] = { 0x80 }; memset(f + 4, 255, 6); u32 w = k++ % (pretend_bad ? 40 : 3); static const char *nm[3] = { "Deneme WPA2", "Deneme WPA3", "Deneme acik" }; static const u8 rsn[3][22] = { { 48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 2, 0, 0 }, { 48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 8, 0xc0, 0 } };
+    if (w < 3) { u32 n = 36; f[10] = f[16] = 2; f[15] = f[21] = (u8)(w + 1); f[32] = 100; f[34] = w < 2 ? 0x11 : 1; f[n++] = 0; f[n++] = 11; memcpy(f + n, nm[w], 11); n += 11; f[n++] = 3; f[n++] = 1; f[n++] = (u8)(w * 5 + 1); if (w < 2) { memcpy(f + n, rsn[w], 22); n += 22; } pretend_rx(f, n + 4, 0, 0); return; }
+    u8 g[900]; get_random_bytes(g, sizeof g); u32 n = (g[0] | g[1] << 8) % 560; if (w & 1) { memcpy(g + 2, f, 10); g[2] = w & 2 ? 0x80 : 0x50; } pretend_rx(g + 2, n, w % 5 ? 0 : g[899] % 12, w % 7 ? 0 : g[898] << 8);
+}
 void pci_set_master(struct pci_dev *d) { u16 c; pci_read_config_word(d, 4, &c); pci_write_config_word(d, 4, c | 6); }
 int pci_find_ext_capability(struct pci_dev *d, int id) { int o = 0x100; for (int i = 0; i < 64 && o >= 0x100; i++) { u32 h; if (pci_read_config_dword(d, o, &h) || !h || h == ~0u) return 0; if ((int)(h & 0xffff) == id) return o; o = (int)(h >> 20) & 0xffc; } return 0; }
 static int pcie_cap(struct pci_dev *d) { u8 p; pci_read_config_byte(d, 0x34, &p); for (int i = 0; i < 48 && p; i++) { u8 id; pci_read_config_byte(d, p, &id); if (id == 0x10) return p; pci_read_config_byte(d, p + 1, &p); } return 0; }
@@ -43,6 +59,9 @@ static int fail(const char *w) { fprintf(stderr, "%s: %s\n", w, strerror(errno))
 int host_open(const char *which) {
     arena = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0); if (arena == MAP_FAILED) return fail("memory");
     card.bus = &bus0; const struct pci_device_id *id = the_driver->id_table;
+#ifdef TEST_ID /* another Realtek card, only to practise taking and giving back */
+    static const struct pci_device_id other[2] = { { .vendor = 0x10ec, .device = TEST_ID } }; id = other;
+#endif
     if (pretend) { bar_len = 1 << 20; bar = calloc(1, bar_len); fake_cfg[0x82] = 1; *(u16 *)((u8 *)bar + 10) = 32; card.vendor = 0x10ec; card.device = (u16)id->device; return 0; }
     DIR *d = opendir("/sys/bus/pci/devices"); if (!d) return fail("/sys/bus/pci"); struct dirent *e; while ((e = readdir(d))) { if (e->d_name[0] == '.' || (which && !strstr(e->d_name, which))) continue; if (hex(e->d_name, "vendor") != 0x10ec) continue; u32 x = hex(e->d_name, "device"); for (const struct pci_device_id *i = id; i->vendor; i++) if (i->device == x) { snprintf(addr, sizeof addr, "%.31s", e->d_name); card.device = (u16)x; } } closedir(d);
     if (!addr[0]) { fprintf(stderr, "No card of this kind (10ec:%04x) in this computer.\n", id->device); return -1; }
@@ -62,4 +81,4 @@ int host_open(const char *which) {
 }
 /* gives the card back to the driver it had */
 void host_close(void) { if (pretend || !addr[0]) return; if (bar && bar != MAP_FAILED) munmap(bar, bar_len); if (irq >= 0) close(irq); if (dev >= 0) close(dev); if (grp >= 0) close(grp); if (box >= 0) close(box); char p[160]; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver/unbind", addr); put(p, addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver_override", addr); put(p, "\n"); put("/sys/bus/pci/drivers_probe", addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver", addr); char n[64]; base(p, n, sizeof n); printf("card given back to: %s\n", n[0] ? n : "nobody (restart the computer)"); addr[0] = 0; }
-void host_wait(u64 us) { if (irq < 0) { usleep((useconds_t)min(us, 500ull)); return; } struct pollfd p = { irq, POLLIN, 0 }; if (poll(&p, 1, (int)(us + 999) / 1000) > 0) { u64 v; if (read(irq, &v, 8) < 0) {} } }
+void host_wait(u64 us) { if (pretend) pretend_air(); if (irq < 0) { usleep((useconds_t)min(us, 500ull)); return; } struct pollfd p = { irq, POLLIN, 0 }; if (poll(&p, 1, (int)(us + 999) / 1000) > 0) { u64 v; if (read(irq, &v, 8) < 0) {} } }

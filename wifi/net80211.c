@@ -4,7 +4,8 @@
 struct ieee80211_hw *hw0; static const struct ieee80211_ops *ops; static struct ieee80211_vif *vif; static bool scanning, scan_aborted; static LIST_HEAD(ready_q);
 struct ieee80211_hw *ieee80211_alloc_hw(size_t priv, const struct ieee80211_ops *o) { struct ieee80211_hw *h = calloc(1, sizeof *h); struct wiphy *w = calloc(1, sizeof *w); h->wiphy = w; w->hw = h; h->priv = calloc(1, priv + 64); w->rts_threshold = ~0u; h->conf.flags = IEEE80211_CONF_IDLE; h->conf.power_level = 20; ops = o; return hw0 = h; }
 void ieee80211_free_hw(struct ieee80211_hw *h) { free(h->priv); free(h->wiphy); free(h); hw0 = NULL; }
-int ieee80211_register_hw(struct ieee80211_hw *h) { const u8 *a = h->wiphy->perm_addr; printf("address of the card: %02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5]); return 0; }
+int ieee80211_register_hw(struct ieee80211_hw *h) { const u8 *a = h->wiphy->perm_addr; printf("address of the card: %02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5]);
+    /* the rules of the country: first those that hold everywhere; the driver has none until it is told */ struct regulatory_request r = { NL80211_REGDOM_SET_BY_CORE, "00", 0 }; if (h->wiphy->reg_notifier) h->wiphy->reg_notifier(h->wiphy, &r); return 0; }
 void ieee80211_unregister_hw(struct ieee80211_hw *h) { (void)h; }
 void ieee80211_restart_hw(struct ieee80211_hw *h) { (void)h; fprintf(stderr, "the card asks for a new start\n"); }
 /* ---- networks ---- */
