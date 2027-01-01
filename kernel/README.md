@@ -1,8 +1,9 @@
 # The Krox kernel
 Written from scratch, no Linux code. x86_64, one processor, started by GRUB (multiboot2) with BIOS or UEFI.
-It has its own TCP/IP and runs the Brave browser. It answers the same calls as Linux, so ready-made programs run on it unchanged: the X server, our desktop, and Wine for 64-bit Windows programs.
+It has its own TCP/IP and runs the Brave browser. It answers the same calls as Linux, so ready-made programs run on it unchanged: the X server, our desktop, and Wine for 64-bit and 32-bit Windows programs.
 
-It cannot write to a disk: `disk.c` holds read commands only (virtio disks and SATA CD drives). Files come from the disc page by page when they are
+It writes to one disk only: the KroxOS disk, found by its serial KROXDISK, and there only into `/krox/store`, a log that the Linux line takes over
+into the home folder (`store.c`, `save.h`, `src/tools/store.c`). Everything else is only read: virtio disks and SATA CD drives. Files come page by page when they are
 needed; pages nobody uses are dropped when memory is short, and read again later. The desktop uses about 40 MB (50 on a machine with 4 GB).
 
 | File | What is in it |
@@ -13,10 +14,13 @@ needed; pages nobody uses are dropped when memory is short, and read again later
 | fs.c, mkimg.py | files, and the packer of the system image |
 | dev.c | screen, terminals, keyboard, mouse |
 | ipc.c | pipes, sockets, epoll, futex, timers |
+| disk.c, store.c, save.h | reading disks, and the log that keeps your files |
+| sound.c | sound (Intel HDA), and mixing several programs |
+| box.c, ghost.c | limits and rights of an app, and apps that leave no trace |
 | net.c | network cards (virtio, Intel e1000/e1000e), ARP, IP, UDP, TCP, DHCP |
 | procfs.c, sys.c | /proc, and the table of calls |
 
-Missing: Wi-Fi, IPv6, sound, USB devices, graphics cards, more than one processor, 32-bit programs, writing to disks.
+Missing: Wi-Fi, IPv6, microphone, USB devices, graphics cards, more than one processor, native 32-bit Linux programs, disks other than the two kinds above.
 
 Build: `make kernel`, then `image/42-kernel-image.sh` packs the system for it.
 
