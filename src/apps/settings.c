@@ -151,7 +151,7 @@ static void got_net(gboolean ok, const char *o, gpointer u) {
     g_strfreev(l); char *t = wired ? g_strdup("You are online through a cable.") : wifi ? g_strdup_printf(T("You are online through %s."), wifi) : g_strdup("You are not online.");
     gtk_label_set_text(GTK_LABEL(net_note), t); g_free(t); g_free(wired); g_free(wifi);
     gtk_widget_set_visible(gtk_widget_get_parent(gtk_widget_get_parent(wifi_list)), card); GtkWidget *again = g_object_get_data(G_OBJECT(wifi_list), "again"); if (again) gtk_widget_set_visible(again, card);
-    if (card) scan(TRUE); else gtk_label_set_text(GTK_LABEL(wifi_note), "This computer has no Wi-Fi card that KroxOS can use. In a virtual machine that is normal: it shares the internet of the computer it runs on, and sees it as a cable.");
+    if (card) scan(TRUE); else gtk_label_set_text(GTK_LABEL(wifi_note), g_file_test("/run/krox/wifi.failed", G_FILE_TEST_EXISTS) ? "The Wi-Fi card is here, but it did not start. What went wrong is written in /run/krox/wifi.log" : "This computer has no Wi-Fi card that KroxOS can use. In a virtual machine that is normal: it shares the internet of the computer it runs on, and sees it as a cable.");
 }
 
 /* keyboard */
