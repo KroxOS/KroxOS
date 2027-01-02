@@ -92,10 +92,12 @@ void *kmalloc(size_t n) {
     }
     u32 pg = (u32)(UP(n + 16, PG) / PG); Slab *s; if (pg < NEL(runs) && runs[pg]) { s = runs[pg]; runs[pg] = *(void **)s; nruns[pg]--; } else s = P2V(pg == 1 ? palloc() : pcontig(pg)); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
 }
+/* What files and large tables leave free, so that programs still have room: they stay when the program that filled them is ended. */
+u64 mem_spare(void) { return MAX(6144ul, MIN(mem_total / 16, 65536ul)); }
 /* For sizes a program decides about: NULL when there is no room, and enough is left for everybody else. */
 void *kmalloc_try(size_t n) {
     if (n <= 4080) return kmalloc(n); if (n > 1ul << 32) return NULL; u32 pg = (u32)(UP(n + 16, PG) / PG); if (pg < NEL(runs) && runs[pg]) return kmalloc(n);
-    if (mem_free < pg + 6144ul && !mem_want(pg + 6144ul)) return NULL; u64 p = pg == 1 ? palloc() : row(pg); if (!p) return NULL; Slab *s = P2V(p); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
+    { u64 w = pg + (pg < 64 ? 4096 : mem_spare()); if (mem_free < w && !mem_want(w)) return NULL; } u64 p = pg == 1 ? palloc() : row(pg); if (!p) return NULL; Slab *s = P2V(p); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
 }
 size_t ksize(void *p) { Slab *s = (Slab *)DOWN((u64)p, PG); return s->size ? s->size : s->pages * PG - 16; }
 void kfree(void *p) {
@@ -229,6 +231,7 @@ int mm_fault(Mm *m, u64 a, bool write, bool exec, bool may_sleep) {
     u64 idx = (a - v->a + v->off) / PG; if (idx * PG >= UP(v->n->size, PG)) return SIGBUS;
     if (may_sleep && node_img(v->n, idx) && !img_has(v->n->base + idx)) { /* from the disc: others run meanwhile, and then the program tries again */
         Node *n = node_get(v->n); img_fetch(n->base + idx, n->base, n->base + UP(n->basesz, PG) / PG); node_put(n); return 0; }
+    if (shared && mem_free < mem_spare() && !node_page(v->n, idx, false) && !mem_want(mem_spare())) return SIGBUS;      /* a new page of a file */
     u64 f = node_page(v->n, idx, shared && write);
     if (shared && write) sv_mapped(v->n);
     if (write && !shared) { u64 n; if (f) { n = palloc(); memcpy(P2V(n), P2V(f), PG); } else n = pallocz(); *p = owned(n) | 7 | nx; m->rss++; return 0; }

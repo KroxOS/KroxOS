@@ -68,7 +68,7 @@ void schedule(void) {
 }
 /* Long work inside the kernel stops here for a moment: interrupts come in, and who is more urgent goes first. Only where the
    caller holds references to everything it goes on with. */
-void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); kshare(); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); }
+void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); kshare(); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); if (arm_) arm(); /* the clock rings once: without this nobody who sleeps would be woken until we are done */ }
 void yield(void) { kshare(); gave_way = true; schedule(); }      /* behind everybody who works: the one it waits for may be among them */
 static void idle_first(void) { reap_corpse(); idle_loop(); }
 /* The first processor reads the first program from the disk before it ever had nothing to do: a place to wait has to be there already. */
