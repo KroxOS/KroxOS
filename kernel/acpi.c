@@ -10,7 +10,7 @@ static u8 *find(const char *sig) { u8 *r = table(rsdt); if (!r) return NULL; u32
 void acpi_init(const u8 *rsdp) {
     if (!rsdp || memcmp(rsdp, "RSD PTR ", 8) || !good(rsdp, 20)) return; wide = rsdp[15] >= 2 && r8(rsdp + 24); rsdt = wide ? r8(rsdp + 24) : r4(rsdp + 16);
     u8 *m = find("APIC"); if (m) { u32 n = ((Tab *)m)->len; for (u32 o = 44; o + 2 <= n && m[o + 1] >= 2 && o + m[o + 1] <= n; o += m[o + 1]) { if (m[o] == 0 && m[o + 1] >= 8 && m[o + 4] & 1 && ncpu_found < 64) cpu_ids[ncpu_found++] = m[o + 3]; if (m[o] == 9 && m[o + 1] >= 16 && m[o + 8] & 1 && r4(m + o + 4) < 255 && ncpu_found < 64) cpu_ids[ncpu_found++] = (u8)r4(m + o + 4); } }
-    u8 *f = find("FACP"); if (!f) return; u32 n = ((Tab *)f)->len; if (n < 116) return; smi = r4(f + 48); en = f[52]; pm1a = r4(f + 64); pm1b = r4(f + 68); if (n >= 129 && r4(f + 112) & 1u << 10) { rk = f[116]; ra = r8(f + 120); rv = f[128]; }
+    u8 *f = find("FACP"); if (!f) return; u32 n = ((Tab *)f)->len; if (n < 116) return; smi = r4(f + 48); en = f[52]; pm1a = r4(f + 64); pm1b = r4(f + 68); { extern u32 pm_timer; pm_timer = r4(f + 76); if (pm_timer > 0xffff || f[91] != 4) pm_timer = 0; } if (n >= 129 && r4(f + 112) & 1u << 10) { rk = f[116]; ra = r8(f + 120); rv = f[128]; }
     u8 *d = table(n >= 148 && r8(f + 140) ? r8(f + 140) : r4(f + 40)); if (!d) return; u32 dn = ((Tab *)d)->len;
     for (u32 o = sizeof(Tab); o + 16 < dn; o++) { if (memcmp(d + o, "_S5_", 4) || d[o + 4] != 0x12 || !(d[o - 1] == 8 || (d[o - 1] == '\\' && d[o - 2] == 8))) continue; u8 *p = d + o + 5; p += (*p >> 6) + 1; p++; u8 v[2]; for (int i = 0; i < 2; i++) { if (*p == 0x0a) p++; v[i] = *p++; } sa = v[0] & 7; sb = v[1] & 7; s5 = pm1a; break; }
 }

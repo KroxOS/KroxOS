@@ -1,13 +1,13 @@
 /* Start-up, traps, clock. */
 #include "k.h"
-char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
+extern int ncpu_found; char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
 extern u64 vectors[256]; void load_segs(void); void sys_entry(void), sys_entry32(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
 u32 fpu_size = 512; static bool have_xsave, have_opt; u64 xmask;
 
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
 static u64 read_rtc(void) {
-    while (cmos(10) & 0x80) {}
+    for (int i = 0; i < 1000000 && cmos(10) & 0x80; i++) {}
     u32 s = cmos(0), m = cmos(2), h = cmos(4), d = cmos(7), mo = cmos(8), y = cmos(9), b = cmos(11);
 #define BCD(x) x = (x & 15) + (x >> 4) * 10
     if (!(b & 4)) { BCD(s); BCD(m); bool pm = h & 0x80; h &= 0x7f; BCD(h); if (pm) h |= 0x80; BCD(d); BCD(mo); BCD(y); }
@@ -15,10 +15,15 @@ static u64 read_rtc(void) {
     y += 2000; u64 yy = y - (mo <= 2), mm = mo + (mo > 2 ? -3 : 9), days = yy * 365 + yy / 4 - yy / 100 + yy / 400 + (153 * mm + 2) / 5 + d - 1 - 719468; return days * 86400 + h * 3600 + m * 60 + s;
 }
 u64 now_ns(void) { u64 t = rdtsc() - tsc0; if ((i64)t < 0) t = 0; return (u64)((unsigned __int128)t * tsc_mul >> 32); }
+/* How fast does the processor count? It may say so itself; else the old timer tells, or the clock of the power management. Newer machines have
+   the old timer switched off: nothing here may wait for ever. */
+u32 pm_timer; static u64 by_self(void) { u32 top, a, b, c, d; cpuid(0, 0, &top, &b, &c, &d); if (top < 0x15 || b != 0x756e6547) return 0; cpuid(0x15, 0, &a, &b, &c, &d); if (!a || !b) return 0; if (c) return (u64)c * b / a / 1000; if (top < 0x16) return 0; cpuid(0x16, 0, &a, &b, &c, &d); return (a & 0xffff) * 1000ul; }
+static u64 by_pit(void) { outb(0x61, (inb(0x61) & 0xfd) | 1); outb(0x43, 0xb0); outb(0x42, (u8)(59659 & 255)); outb(0x42, 59659 >> 8); u64 a = rdtsc(), b; while (!(inb(0x61) & 0x20)) if (rdtsc() - a > 2000000000ul) return 0; b = rdtsc(); return (b - a) / 50; }      /* 50 ms */
+static u64 by_pm(void) { if (!pm_timer) return 0; u32 t = inl((u16)pm_timer); u64 a = rdtsc(); while (((inl((u16)pm_timer) - t) & 0xffffff) < 178977) if (rdtsc() - a > 2000000000ul) return 0; return (rdtsc() - a) / 50; }
+static bool sane(u64 k) { return k > 400000 && k < 10000000; }
 void time_init(void) {
-    /* measure the processor's clock against the old timer for 50 ms */
-    outb(0x61, (inb(0x61) & 0xfd) | 1); outb(0x43, 0xb0); outb(0x42, (u8)(59659 & 255)); outb(0x42, 59659 >> 8); u64 a = rdtsc(); while (!(inb(0x61) & 0x20)) {} u64 b = rdtsc();
-    tsc_khz = (b - a) / 50; if (!tsc_khz) tsc_khz = 1000000; tsc_mul = (1000000ul << 32) / tsc_khz; tsc0 = rdtsc(); boot_real = read_rtc() * SEC;
+    const char *who = "it says so"; tsc_khz = by_self(); if (!sane(tsc_khz)) { who = "old timer"; tsc_khz = by_pit(); } if (!sane(tsc_khz)) { who = "power clock"; tsc_khz = by_pm(); } if (!sane(tsc_khz)) { who = "guessed"; tsc_khz = 2000000; }
+    kprintf("clock: %lu MHz (%s)\n", tsc_khz / 1000, who); tsc_mul = (1000000ul << 32) / tsc_khz; tsc0 = rdtsc(); boot_real = read_rtc() * SEC;
     u32 div = 1193182 / 250; outb(0x43, 0x34); outb(0x40, (u8)div); outb(0x40, (u8)(div >> 8));  /* 250 ticks a second */
 }
 /* The clock of the processor itself (local APIC), set anew for each next moment. Without one, the old timer ticks 250 times a second. */
@@ -105,6 +110,12 @@ void acpi_init(const u8 *), acpi_off(void), acpi_reset(void);
 void power_off(void) { acpi_off(); outw(0x604, 0x2000); outw(0xb004, 0x2000); outw(0x4004, 0x3400); con_quiet = false; kprintf("\nIt is now safe to turn off the computer.\n"); for (;;) __asm__ volatile("cli; hlt"); }
 void power_reset(void) { acpi_reset(); outb(0xcf9, 2); outb(0xcf9, 6); for (volatile int i = 0; i < 10000000; i++) {} for (int i = 0; i < 100000 && inb(0x64) & 2; i++) {} outb(0x64, 0xfe); for (volatile int i = 0; i < 100000000; i++) {} struct __attribute__((packed)) { u16 l; u64 a; } z = { 0, 0 }; __asm__ volatile("lidt %0; int3" : : "m"(z)); for (;;) {} }
 
+/* Before there is a screen to write on: one square for each step that was reached. */
+static void mark(int n) {
+    static u64 t3[512] __attribute__((aligned(4096))), t2[512] __attribute__((aligned(4096))); extern u64 pml4[]; if (!fb.phys || fb.bpp != 32) return;
+    if (!n) { pml4[508] = ((u64)t3 - KBASE) | 3; t3[0] = ((u64)t2 - KBASE) | 3; for (u64 i = 0; i < 4; i++) t2[i] = (DOWN(fb.phys, 2ul << 20) + (i << 21)) | 0x93; }
+    volatile u8 *p = (volatile u8 *)(0xffff000000000000ul | 508ul << 39) + fb.phys % (2ul << 20); for (u32 y = 8; y < 32; y++) for (u32 x = 0; x < 24; x++) *(volatile u32 *)(p + y * fb.pitch + (8 + 32 * (u32)n + x) * 4) = n & 1 ? 0xffffff : 0xff3b24;
+}
 static bool opt(const char *k, char *out, size_t n) { size_t l = strlen(k); for (const char *p = cmdline; *p;) { while (*p == ' ') p++; if (!strncmp(p, k, l)) { p += l; size_t i = 0; while (*p && *p != ' ' && i + 1 < n) out[i++] = *p++; out[i] = 0; return true; } while (*p && *p != ' ') p++; } return false; }
 void kmain(u32 mb) {
     outb(0x3f9, 0); outb(0x3fb, 0x80); outb(0x3f8, 1); outb(0x3f9, 0); outb(0x3fb, 3); outb(0x3fa, 0xc7); outb(0x3fc, 0x0b); outb(0x3f9, 1);
@@ -115,14 +126,14 @@ void kmain(u32 mb) {
         if (t[0] == 15 || (t[0] == 14 && !rsdp)) rsdp = (u8 *)(t + 2);
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
-    cpu_regs(&cpus[0]); rng_init(); guard_early(); guard_cpu(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
+    mark(0); cpu_regs(&cpus[0]); mark(1); rng_init(); guard_early(); mark(2); guard_cpu(); mark(3); pmm_init(mb); mark(4); fpu_init(); mark(5); con_init(); con_quiet = false; kprintf("Krox starts\n"); acpi_init(rsdp); kprintf("firmware tables: %d processors\n", ncpu_found); time_init(); clock_init();
     kprintf("\033[1;31mKrox\033[0m kernel 1.5, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
-    sched_init();
-    { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } } guard_map(); rng_add(&boot_real, 8);
-    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    sched_init(); kprintf("starting the other processors\n");
+    { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } } guard_map(); rng_add(&boot_real, 8); kprintf("memory is guarded\n");
+    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); kprintf("files, keyboard\n"); input_init(); kprintf("USB\n"); { extern void usb_init(void); usb_init(); } kprintf("network, sound\n"); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
     { char g[4] = ""; extern void guard_test(int); if (opt("guardtest=", g, 4)) guard_test(g[0] - '0'); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);
-    extern void start_init(Thread *, const char *); start_init(t, init); idle_loop();
+    extern void start_init(Thread *, const char *); kprintf("first program: %s\n", init); start_init(t, init); idle_loop();
 }
