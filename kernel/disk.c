@@ -134,9 +134,13 @@ static bool scan(u32 bus, int depth, const u8 *head) {
    a program that has the page mapped owns another. Pages never change, so one that nobody maps can be dropped at any time and
    read again. */
 enum { COMING = ~0u };
-static u32 *cache; static u64 npg, hand, ram; u64 img_cached, img_reads;
+static u32 *cache; static u64 npg, hand; static bool ram; u64 img_cached, img_reads;
+/* In memory the image is one piece, or several that follow each other: where each begins and the first page after it. */
+static struct { u64 at, end; } piece[64]; static u32 npiece;
+void img_part(u64 at, u64 len) { if (npiece < NEL(piece)) { piece[npiece].at = at; piece[npiece].end = (npiece ? piece[npiece - 1].end : 0) + UP(len, PG) / PG; npiece++; } }
+static u64 ram_page(u64 no) { u32 a = 0, b = npiece - 1; while (a < b) { u32 m = (a + b) / 2; if (no < piece[m].end) b = m; else a = m + 1; } return piece[a].at + (no - (a ? piece[a - 1].end : 0)) * PG; }
 void img_init(const u8 *img, u64 len, u64 total) {
-    wq_init(&dq); if (len >= total) { ram = V2P(img); return; }
+    wq_init(&dq); if (len >= total) { if (!npiece) img_part(V2P(img), len); ram = true; return; } if (npiece) panic("The system did not come into memory whole (%lu of %lu MB).", len >> 20, total >> 20);
     if (!scan(0, 0, img) && !sticks(img)) panic("The KroxOS disc was not found on this machine. Start again and choose the Krox entry that says \"from RAM\".");
     memset(rq, 0, sizeof rq); npg = total / PG; cache = kzalloc(npg * 4); kprintf("System disc: %s, read only%s\n", kind, nrun ? ", a file on FAT32" : "");
 }
@@ -181,7 +185,7 @@ void img_fetch(u64 no, u64 lo, u64 hi) {
 }
 /* The frame of a page. When it is not here, the disc is waited for on the spot. */
 u64 img_page(u64 no, u64 lo, u64 hi) {
-    if (ram) return ram + no * PG;
+    if (ram) return ram_page(no);
     for (u64 e = now_ns() + 30 * SEC; !img_has(no); rest()) { if (!*at_(no)) ask(no, lo, hi); reap(); if (now_ns() > e) panic("The KroxOS disc stopped answering (page %lu). Is it still there?", no); }
     return (u64)*at_(no) * PG;
 }

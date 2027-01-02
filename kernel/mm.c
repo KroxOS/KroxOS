@@ -16,10 +16,10 @@ typedef struct { u64 a, len; u32 type, z; } Range;
 static u64 *step(u64 *t, u64 i, u64 fl) { if (!(t[i] & 1)) t[i] = pallocz() | fl; return P2V(t[i] & 0x000ffffffffff000ul); }
 
 void pmm_init(u64 mb) {
-    Range *r = NULL; u32 nr = 0, es = 0; u64 top = 0, keep = V2P(PHYS) + UP((u64)_end - KBASE, PG); u64 mods[16][2]; int nm = 0;
+    Range *r = NULL; u32 nr = 0, es = 0; u64 top = 0, keep = V2P(PHYS) + UP((u64)_end - KBASE, PG); static u64 mods[72][2]; int nm = 0;
     for (Tag *t = P2V(mb + 8); t->type; t = (Tag *)((u8 *)t + UP(t->size, 8))) {
         if (t->type == 6) { es = ((u32 *)t)[2]; r = (Range *)((u32 *)t + 4); nr = (t->size - 16) / es; }
-        if (t->type == 3 && nm < 16) { mods[nm][0] = ((u32 *)t)[2]; mods[nm++][1] = UP(((u32 *)t)[3], PG); }
+        if (t->type == 3 && nm < 71) { mods[nm][0] = ((u32 *)t)[2]; mods[nm++][1] = UP(((u32 *)t)[3], PG); }
     }
     mods[nm][0] = DOWN(mb, PG); mods[nm++][1] = UP(mb + *(u32 *)P2V(mb), PG);
 #define R(i) ((Range *)((u8 *)r + (i) * es))
