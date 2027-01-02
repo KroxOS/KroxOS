@@ -110,6 +110,11 @@ int host_open(const char *which) {
     pci_set_master(&card); irq = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC); char b[sizeof(struct vfio_irq_set) + 4]; struct vfio_irq_set *s = (void *)b; *s = (struct vfio_irq_set){ .argsz = sizeof b, .flags = VFIO_IRQ_SET_DATA_EVENTFD | VFIO_IRQ_SET_ACTION_TRIGGER, .index = VFIO_PCI_MSI_IRQ_INDEX, .count = 1 }; memcpy(s->data, &irq, 4); if (ioctl(dev, VFIO_DEVICE_SET_IRQS, s)) { printf("no MSI, asking the card regularly instead\n"); close(irq); irq = -1; }
     card.irq = 1; printf("taken: registers %zu KB, %s\n", bar_len / 1024, irq >= 0 ? "MSI" : "polling"); return 0;
 }
+/* It did not start: what the card and the line say about it, before anything is reset. */
+void host_why(void) {
+    if (pretend || !bar || bar == MAP_FAILED) return; static const u16 at[] = { 0x1e0, 0x83f0, 0xf4, 0x1000, 0x1010, 0x101c, 0x1080, 0x1038, 0x1160, 0x1164, 0x10b4, 0x11c4, 0x11d8, 0x16c, 0x1f4 }; printf("card says:"); for (size_t i = 0; i < ARRAY_SIZE(at); i++) printf(" %x=%x", at[i], *(volatile u32 *)((u8 *)bar + at[i]));
+    int c = pcie_cap(&card), a = pci_find_ext_capability(&card, 1); u32 s = 0, u = 0, k = 0, cmd = 0; host_cfg(false, 4, 4, &cmd); if (c) host_cfg(false, (unsigned)c + 8, 4, &s); if (a) { host_cfg(false, (unsigned)a + 4, 4, &u); host_cfg(false, (unsigned)a + 16, 4, &k); } printf("\nline says: command %x state %x errors %x %x\n", cmd, s, u, k); fflush(stdout);
+}
 /* gives the card back to the driver it had */
 void host_close(void) { if (own >= 0) { close(own); own = -1; addr[0] = 0; return; } if (pretend || !addr[0]) return; if (bar && bar != MAP_FAILED) munmap(bar, bar_len); if (irq >= 0) close(irq); if (dev >= 0) close(dev); if (grp >= 0) close(grp); if (box >= 0) close(box); char p[160]; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver/unbind", addr); put(p, addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver_override", addr); put(p, "\n"); put("/sys/bus/pci/drivers_probe", addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver", addr); char n[64]; base(p, n, sizeof n); printf("card given back to: %s\n", n[0] ? n : "nobody (restart the computer)"); addr[0] = 0; }
 void host_wait(u64 us) { if (pretend) pretend_air();

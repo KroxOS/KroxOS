@@ -17,7 +17,7 @@ int main(int c, char **v) {
     setvbuf(stdout, NULL, _IOLBF, 0); signal(SIGINT, on); signal(SIGTERM, on); signal(SIGSEGV, down); signal(SIGABRT, down); signal(SIGBUS, down); signal(SIGFPE, down);
     if (!pretend && geteuid()) { fprintf(stderr, "Run it with sudo.\n"); return 1; } char pw[80] = ""; if (test) password(pw, sizeof pw);
     if (host_open(at)) { host_close(); return run ? 9 : 1; }      /* 9: no card, no use in trying again */
-    struct pci_device_id id = the_driver->id_table[0]; int r = the_driver->probe(&card, &id); printf("1. card found and its data read: %s (%d)\n", r ? "FAILED" : "ok", r);
+    struct pci_device_id id = the_driver->id_table[0]; int r = the_driver->probe(&card, &id); printf("1. card found and its data read: %s (%d)\n", r ? "FAILED" : "ok", r); if (r) { void host_why(void); host_why(); }
     if (!r) { r = wifi_up(); printf("2. firmware running, radio on: %s (%d)\n", r ? "FAILED" : "ok", r); if (!r && run) { r = serve(); wifi_down(); } else if (!r) { r = wifi_scan(); printf("3. search: %s (%d)\n", r ? "FAILED" : "ok", r); if (!test) wifi_list(); else if (!r) { r = wifi_join(name, pw); printf("4. joined: %s\n", r ? "NO" : "ok"); if (!r) { r = self_test(secs); wifi_leave("leaving"); } } memset(pw, 0, sizeof pw); wifi_down(); } the_driver->remove(&card); }
     host_close(); printf("result: %s\n", r ? "FAILED" : "everything works"); return r ? 1 : 0;
 }
