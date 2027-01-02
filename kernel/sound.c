@@ -90,7 +90,7 @@ static i64 p_ioctl(File *f, u32 c, u64 u) {
     case 0x4140: case 0x4147: if (s->state == ST_OPEN) return -77; s->hw = s->appl = 0; s->state = ST_PREP; return 0; case 0x4141: s->appl = s->hw; return 0; case 0x4142: return start(s);
     case 0x4143: if (s->state == ST_OPEN) return -77; s->state = ST_SETUP; s->appl = s->hw; wq_wake(&s->wq); return 0;
     case 0x4144: if (s->state == ST_OPEN) return -77; if (s->state == ST_PREP && s->appl > s->hw) start(s); if (s->state == ST_RUN) s->state = ST_DRAIN; if (f->flags & O_NONBLOCK) return s->state == ST_DRAIN ? -EAGAIN : 0; while (s->state == ST_DRAIN) if (wq_sleep(&s->wq, now_ns() + 5 * SEC, true) == -EINTR) return -EINTR; s->state = ST_SETUP; return 0;
-    case 0x40044145: if (u && s->state == ST_RUN) s->state = ST_PAUSE; else if (!u && s->state == ST_PAUSE) { s->state = ST_RUN; go(); } else return -77; return 0; case 0x4148: s->state = ST_XRUN; return 0;
+    case 0x40044145: if (u && s->state == ST_RUN) s->state = ST_PAUSE; else if (!u && s->state == ST_PAUSE) { s->state = ST_RUN; go(); } else return -77; return 0; case 0x4148: if (s->state < ST_PREP) return -77; s->state = ST_XRUN; return 0;
     case 0x40084146: case 0x40084149: { u64 n; if (GET(n, u)) return -EFAULT; n = MIN(n, c == 0x40084146 ? s->appl - s->hw : avail(s)); if (c == 0x40084146) s->appl -= n; else s->appl += n; return PUT(u, n) ? -EFAULT : (i64)n; }
     case 0x40184150: { struct { i64 r; u64 b, n; } x; if (GET(x, u)) return -EFAULT; i64 r = state_err(s); if (!r) r = pour(s, x.b, x.n, f->flags & O_NONBLOCK); x.r = r < 0 ? 0 : r; if (PUT(u, x)) return -EFAULT; return r < 0 ? r : 0; }
     } return -ENOTTY;
