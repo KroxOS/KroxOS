@@ -110,10 +110,20 @@ int host_open(const char *which) {
     pci_set_master(&card); irq = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC); char b[sizeof(struct vfio_irq_set) + 4]; struct vfio_irq_set *s = (void *)b; *s = (struct vfio_irq_set){ .argsz = sizeof b, .flags = VFIO_IRQ_SET_DATA_EVENTFD | VFIO_IRQ_SET_ACTION_TRIGGER, .index = VFIO_PCI_MSI_IRQ_INDEX, .count = 1 }; memcpy(s->data, &irq, 4); if (ioctl(dev, VFIO_DEVICE_SET_IRQS, s)) { printf("no MSI, asking the card regularly instead\n"); close(irq); irq = -1; }
     card.irq = 1; printf("taken: registers %zu KB, %s\n", bar_len / 1024, irq >= 0 ? "MSI" : "polling"); return 0;
 }
+/* The card's state at two moments: before it is woken, and before its program is sent. Written down where it works (KROX_SAVE), compared where it does not. */
+static const struct { u32 a, n; } part[] = { { 0, 0x400 }, { 0x1000, 0x400 }, { 0x8000, 0xd00 } }; enum { WORDS = 0x1500 / 4 }; static u32 seen[2][WORDS]; static int cuts[2] = { -1, -1 };
+void host_look(int when, int cut) {
+    if (pretend || cuts[when] >= 0) return; cuts[when] = cut; u32 k = 0; for (size_t p = 0; p < ARRAY_SIZE(part); p++) for (u32 o = 0; o < part[p].n; o += 4) seen[when][k++] = *(volatile u32 *)((u8 *)bar + part[p].a + o);
+    const char *f = getenv("KROX_SAVE"); if (when && f) { FILE *o = fopen(f, "wb"); if (o) { fwrite(seen, sizeof seen, 1, o); fclose(o); printf("state of the card written to %s\n", f); } }
+}
+static void differ(void) {
+    static u32 good[2][WORDS]; FILE *f = fopen("/usr/share/krox/wifi-good.bin", "rb"); if (!f) return; size_t r = fread(good, sizeof good, 1, f); fclose(f); if (r != 1) return;
+    for (int w = 0; w < 2; w++) { if (cuts[w] < 0) continue; printf("%s it differs (place good now):", w ? "Before sending" : "Asleep"); int n = 0; u32 k = 0; for (size_t p = 0; p < ARRAY_SIZE(part); p++) for (u32 o = 0; o < part[p].n; o += 4, k++) { u32 a = part[p].a + o; if (good[w][k] == seen[w][k] || (a >= 0x10d8 && a < 0x1300)) continue; if (n++ < 90) printf("%s%x %x %x;", n % 6 == 1 ? "\n  " : " ", a, good[w][k], seen[w][k]); } printf("\n  %d places\n", n); }
+}
 /* It did not start: what the card and the line say about it, before anything is reset. */
 void host_why(void) {
     if (pretend || !bar || bar == MAP_FAILED) return; static const u16 at[] = { 0x1e0, 0x83f0, 0xf4, 0x1000, 0x1010, 0x101c, 0x1080, 0x1038, 0x1160, 0x1164, 0x10b4, 0x11c4, 0x11d8, 0x16c, 0x1f4 }; printf("card says:"); for (size_t i = 0; i < ARRAY_SIZE(at); i++) printf(" %x=%x", at[i], *(volatile u32 *)((u8 *)bar + at[i]));
-    int c = pcie_cap(&card), a = pci_find_ext_capability(&card, 1); u32 s = 0, u = 0, k = 0, cmd = 0; host_cfg(false, 4, 4, &cmd); if (c) host_cfg(false, (unsigned)c + 8, 4, &s); if (a) { host_cfg(false, (unsigned)a + 4, 4, &u); host_cfg(false, (unsigned)a + 16, 4, &k); } printf("\nline says: command %x state %x errors %x %x\n", cmd, s, u, k); fflush(stdout);
+    int c = pcie_cap(&card), a = pci_find_ext_capability(&card, 1); u32 s = 0, u = 0, k = 0, cmd = 0; host_cfg(false, 4, 4, &cmd); if (c) host_cfg(false, (unsigned)c + 8, 4, &s); if (a) { host_cfg(false, (unsigned)a + 4, 4, &u); host_cfg(false, (unsigned)a + 16, 4, &k); } printf("\nline says: command %x state %x errors %x %x\n", cmd, s, u, k); differ(); fflush(stdout);
 }
 /* gives the card back to the driver it had */
 void host_close(void) { if (own >= 0) { close(own); own = -1; addr[0] = 0; return; } if (pretend || !addr[0]) return; if (bar && bar != MAP_FAILED) munmap(bar, bar_len); if (irq >= 0) close(irq); if (dev >= 0) close(dev); if (grp >= 0) close(grp); if (box >= 0) close(box); char p[160]; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver/unbind", addr); put(p, addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver_override", addr); put(p, "\n"); put("/sys/bus/pci/drivers_probe", addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver", addr); char n[64]; base(p, n, sizeof n); printf("card given back to: %s\n", n[0] ? n : "nobody (restart the computer)"); addr[0] = 0; }

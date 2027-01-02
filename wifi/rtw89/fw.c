@@ -734,6 +734,7 @@ out:
 	return firmware;
 }
 
+static u8 krox_cut;
 int rtw89_fw_recognize(struct rtw89_dev *rtwdev)
 {
 	const struct rtw89_chip_info *chip = rtwdev->chip;
@@ -745,6 +746,7 @@ int rtw89_fw_recognize(struct rtw89_dev *rtwdev)
 			goto normal_done;
 	}
 
+	krox_cut = rtwdev->hal.cv;
 	ret = __rtw89_fw_recognize(rtwdev, RTW89_FW_NORMAL, false);
 	if (ret)
 		return ret;
@@ -1434,6 +1436,7 @@ int __rtw89_fw_download(struct rtw89_dev *rtwdev, enum rtw89_fw_type type,
 	ret = mac->fwdl_enable_wcpu(rtwdev, 0, true, include_bb);
 	if (ret)
 		return ret;
+	host_look(1, rtwdev->hal.cv);
 
 	ret = rtw89_fw_download_suit(rtwdev, fw_suit);
 	if (ret)
@@ -1475,10 +1478,20 @@ int rtw89_fw_download(struct rtw89_dev *rtwdev, enum rtw89_fw_type type,
 	int retry;
 	int ret;
 
+	u8 cv = rtwdev->hal.cv;
+
 	for (retry = 0; retry < 5; retry++) {
 		ret = __rtw89_fw_download(rtwdev, type, include_bb);
 		if (!ret)
 			return 0;
+		if (rtwdev->chip->chip_id != RTL8851B || retry > 2)
+			continue;
+		/* Krox: refused. There is one program for each cut of the chip, and the cut may have been read wrongly: try the other. */
+		krox_cut ^= 1;
+		rtwdev->hal.cv = krox_cut;
+		rtw89_fw_recognize(rtwdev);
+		rtwdev->hal.cv = cv;
+		rtw89_info(rtwdev, "the program for cut %u is tried now\n", krox_cut);
 	}
 
 	return ret;

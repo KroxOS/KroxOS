@@ -4571,7 +4571,9 @@ int rtw89_chip_info_setup(struct rtw89_dev *rtwdev)
 {
 	int ret;
 
+	host_look(0, 0);
 	rtw89_read_chip_ver(rtwdev);
+	rtw89_info(rtwdev, "cut %u, settings %x\n", rtwdev->hal.cv, rtw89_read32(rtwdev, R_AX_SYS_CFG1));
 
 	ret = rtw89_wait_firmware_completion(rtwdev);
 	if (ret) {
