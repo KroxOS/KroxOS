@@ -1,4 +1,5 @@
 /* krox-tone : three notes, to hear whether the speakers work. */
+#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>

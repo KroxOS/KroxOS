@@ -58,7 +58,8 @@ static void got_vol(gboolean ok, const char *o, gpointer u) {
     gtk_label_set_text(GTK_LABEL(vol_note), v ? "You can also scroll on the sound part of the bar." : "No speakers or headphones were found."); quiet = FALSE;
 }
 static void on_vol(GtkRange *r, gpointer u) { (void)u; if (quiet) return; char *t = g_strdup_printf("%d%%", (int)gtk_range_get_value(r)); RUN(NULL, NULL, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", t); g_free(t); }
-static void on_tone(GtkWidget *w, gpointer u) { (void)w; (void)u; RUN(NULL, "The sound could not be played.", "krox-tone"); }
+static void tone_end(gboolean ok, const char *o, gpointer u) { (void)o; (void)u; if (!ok) gtk_label_set_text(GTK_LABEL(vol_note), "The sound could not be played."); }
+static void on_tone(GtkWidget *w, gpointer u) { (void)w; (void)u; RUN(tone_end, NULL, "krox-tone"); }
 static void on_mute(GtkToggleButton *b, gpointer u) { (void)u; if (!quiet) RUN(NULL, NULL, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", gtk_toggle_button_get_active(b) ? "1" : "0"); }
 
 /* wifi */
