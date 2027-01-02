@@ -100,11 +100,13 @@ static int ctl(Dev *d, u32 type, u32 req, u32 val, u32 idx, u32 len) {          
     return -1;
 }
 
+/* What a device says about itself. Some answer with nothing but zeros right after the start: asked again, and only taken when it is what was asked for. */
+static int desc(Dev *d, u32 val, u32 len) { int n = -1; for (int i = 0; i < 4; i++) { memset(cb, 0, len); n = ctl(d, 0x80, 6, val, 0, len); if (n >= 2 && cb[0] >= 2 && cb[1] == val >> 8) return n; nap(30); } return -1; }
 /* ---- a device comes, a device goes ---- */
 static u32 *ictx(Dev *d, u32 i) { return P2V(d->in + i * csz); }
 static void detach(Dev *d) {
     if (!d->used) return; d->used = false; if (d == sd) { sd = NULL; sd_ev = -1; } if (d == nd || d->net) { nd = NULL; net_usb_down(); } for (int i = 1; i <= NDEV; i++) if (dev[i].used && dev[i].up == d) detach(&dev[i]); for (int i = 0; i < d->nep; i++) { d->ep[i].on = false; if (!d->ep[i].hub) let_go(&d->ep[i]); }
-    cmd(0, 0, 10u << 10 | (u32)d->slot << 24); dcbaa[d->slot] = 0; for (int i = 0; i < d->nep; i++) { ring_free(&d->ep[i].r); if (d->ep[i].buf) pput(V2P(d->ep[i].buf)); } ring_free(&d->e0); ring_free(&d->ri); ring_free(&d->ro); pput(d->ctx); pput(d->in); kprintf("USB: %x:%x was taken out\n", d->vid, d->pid); memset(d, 0, sizeof *d);
+    cmd(0, 0, 10u << 10 | (u32)d->slot << 24); dcbaa[d->slot] = 0; for (int i = 0; i < d->nep; i++) { ring_free(&d->ep[i].r); if (d->ep[i].buf) pput(V2P(d->ep[i].buf)); } ring_free(&d->e0); ring_free(&d->ri); ring_free(&d->ro); pput(d->ctx); pput(d->in); if (d->vid) kprintf("USB: %x:%x was taken out\n", d->vid, d->pid); memset(d, 0, sizeof *d);
 }
 static void hub_look(Dev *h);
 static int rndis(Dev *d, u8 no, u32 *m, u32 want) {          /* one order and its answer, which comes when the phone is ready */
@@ -118,19 +120,19 @@ static void net_start(Dev *d, u8 no, u8 dat, u8 alt, u8 smac) {
     if (!ok || !net_usb_up(m)) { kprintf("USB: network %s\n", ok ? "not needed, there is a cable" : "did not start"); d->net = 0; return; }
     nd = d; nrx_i = 0; for (u32 i = 0; i < NRX; i++) { if (!nrx[i]) nrx[i] = P2V(pallocz()); nd_ask(i); } ding(d->slot, d->bi); kprintf("USB: network through %s\n", d->net == 1 ? "a phone (RNDIS)" : "CDC ethernet");
 }
-static void attach(Dev *up, u32 port, u32 speed) {
-    if (cmd(0, 0, 9u << 10) != 1) return; u32 slot = cmd_slot; if (!slot || slot > NDEV) { if (slot) cmd(0, 0, 10u << 10 | slot << 24); return; }
+static bool attach(Dev *up, u32 port, u32 speed) {
+    if (cmd(0, 0, 9u << 10) != 1) return false; u32 slot = cmd_slot; if (!slot || slot > NDEV) { if (slot) cmd(0, 0, 10u << 10 | slot << 24); return false; }
     Dev *d = &dev[slot]; memset(d, 0, sizeof *d); d->used = true; d->slot = (u8)slot; d->speed = (u8)speed; d->port = (u8)port; d->up = up; d->ctx = pallocz(); d->in = pallocz(); ring_new(&d->e0); dcbaa[slot] = d->ctx;
     d->rootport = up ? up->rootport : (u8)port; d->depth = up ? (u8)(up->depth + 1) : 0; d->route = up ? up->route | MIN(port, 15u) << 4 * up->depth : 0;
     if (up && speed < 3) { if (up->speed == 3) { d->ttslot = up->slot; d->ttport = (u8)port; } else { d->ttslot = up->ttslot; d->ttport = up->ttport; } }
     u32 mps = speed >= 4 ? 512 : speed == 3 ? 64 : 8; ictx(d, 0)[1] = 3; u32 *s = ictx(d, 1), *e = ictx(d, 2); s[0] = d->route | speed << 20 | 1u << 27; s[1] = (u32)d->rootport << 16; s[2] = d->ttslot | (u32)d->ttport << 8;
     e[1] = 3 << 1 | 4 << 3 | mps << 16; *(u64 *)(e + 2) = V2P(d->e0.t) | 1; e[4] = 8;
     int i = 0; while (cmd(d->in, 0, 11u << 10 | slot << 24) != 1) { if (++i == 2) goto bad; nap(50); } nap(5);
-    if (ctl(d, 0x80, 6, 0x100, 0, 8) < 8) goto bad; u32 m = speed >= 4 ? 1u << cb[7] : cb[7]; if (m != mps && m >= 8 && m <= 512) { memset(ictx(d, 0), 0, csz); ictx(d, 0)[1] = 2; e[1] = 3 << 1 | 4 << 3 | m << 16; cmd(d->in, 0, 13u << 10 | slot << 24); }
-    if (ctl(d, 0x80, 6, 0x100, 0, 18) < 18) goto bad; d->cls = cb[4]; d->vid = (u16)(cb[8] | cb[9] << 8); d->pid = (u16)(cb[10] | cb[11] << 8);
+    if (desc(d, 0x100, 8) < 8) goto bad; u32 m = speed >= 4 ? 1u << cb[7] : cb[7]; if (m != mps && m >= 8 && m <= 512) { memset(ictx(d, 0), 0, csz); ictx(d, 0)[1] = 2; e[1] = 3 << 1 | 4 << 3 | m << 16; cmd(d->in, 0, 13u << 10 | slot << 24); }
+    if (desc(d, 0x100, 18) < 18) goto bad; d->cls = cb[4]; d->vid = (u16)(cb[8] | cb[9] << 8); d->pid = (u16)(cb[10] | cb[11] << 8);
     u32 nc = cb[17], ci = cfg0 < nc ? cfg0 : 0;                  /* usbcfg=N at the start: begin with another way of working, to test */
 again:
-    if (ctl(d, 0x80, 6, 0x200 | ci, 0, 9) < 9) goto bad; u32 tot = MIN((u32)(cb[2] | cb[3] << 8), 1024u); int got = ctl(d, 0x80, 6, 0x200 | ci, 0, tot); if (got < 9) goto bad; static u8 c[1024]; memcpy(c, cb, (size_t)got);
+    if (desc(d, 0x200 | ci, 9) < 9) goto bad; u32 tot = MIN((u32)(cb[2] | cb[3] << 8), 1024u); int got = desc(d, 0x200 | ci, tot); if (got < 9) goto bad; static u8 c[1024]; memcpy(c, cb, (size_t)got);
     struct { u8 no, ep, ival, sub, proto; u16 mps, rl; bool hid; } f[NEPS]; int nf = 0; bool hid = false, hub = false, msd = false; u8 bi = 0, bo = 0, nk = 0, nctl = 0, ndat = 0, nalt = 0, nmac = 0; bool data = false; u32 bm = 0; u8 no = 0, sub = 0, proto = 0; u16 rl = 0;
     for (u32 o = 0; o + 2 <= (u32)got && c[o] >= 2 && o + c[o] <= (u32)got; o += c[o]) {
         if (c[o + 1] == 4 && c[o] >= 9) { no = c[o + 2]; hid = c[o + 5] == 3 && !c[o + 3]; hub = c[o + 5] == 9 && !c[o + 3]; msd = c[o + 5] == 8 && c[o + 6] == 6 && c[o + 7] == 0x50 && !c[o + 3] && !d->msd && !nk;
@@ -155,24 +157,25 @@ again:
         if (h) { if (speed >= 4) ctl(d, 0x20, 12, d->depth, 0, 0); for (u32 p = 1; p <= d->hubports; p++) ctl(d, 0x23, 3, 8, p, 0); nap(100); hubwork |= 1u << slot % 32; }
     }
     { extern void pointer_abs(void); bool k = false, pt = false; for (i = 0; i < d->nep; i++) for (int j = 0; j < d->ep[i].nf; j++) { u8 q = d->ep[i].f[j].kind; if (q == F_AX) pointer_abs(); k |= q == F_KEYS || q == F_KEYLIST; pt |= q >= F_X && q <= F_AY && q != F_WHEEL; } kprintf("USB: %x:%x, %s%s%s\n", d->vid, d->pid, d->hubports ? "hub" : d->net ? "network" : d->msd ? "stick" : k ? "keyboard" : pt ? "" : "no driver for it", k && pt ? " and " : "", pt ? "pointer" : ""); }
-    return;
-bad: d->used = true; kprintf("USB: port %u did not answer well\n", port); detach(d);
+    return true;
+bad: d->used = true; d->vid = 0; detach(d); return false;
 }
 static void hub_look(Dev *h) {
     for (u32 p = 1; p <= h->hubports; p++) {
         if (ctl(h, 0xa3, 0, 0, p, 4) < 4) return; u32 st = cb[0] | cb[1] << 8, ch = cb[2] | cb[3] << 8; static const u8 cl[] = { 16, 17, 18, 19, 20 }; for (u32 i = 0; i < 5; i++) if (ch >> i & 1) ctl(h, 0x23, 1, cl[i], p, 0); bool had = h->kids >> p & 1;
         if (had && (!(st & 1) || ch & 1)) { for (int i = 1; i <= NDEV; i++) if (dev[i].used && dev[i].up == h && dev[i].port == p) detach(&dev[i]); h->kids &= ~(1u << p); had = false; }
         if (had || !(st & 1) || h->depth >= 4) continue; nap(100); ctl(h, 0x23, 3, 4, p, 0); u32 k; for (k = 0; k < 20; k++) { nap(10); if (ctl(h, 0xa3, 0, 0, p, 4) < 4) return; if (!(cb[0] & 16) && cb[0] & 2) break; } ctl(h, 0x23, 1, 20, p, 0); if (k == 20) continue;
-        st = cb[0] | cb[1] << 8; nap(10); h->kids |= 1u << p; attach(h, p, h->speed >= 4 ? 4 : st & 1 << 9 ? 2 : st & 1 << 10 ? 3 : 1); if (!h->used) return;
+        st = cb[0] | cb[1] << 8; nap(10); h->kids |= 1u << p; if (!attach(h, p, h->speed >= 4 ? 4 : st & 1 << 9 ? 2 : st & 1 << 10 ? 3 : 1)) kprintf("USB: port %u of a hub did not answer well\n", p); if (!h->used) return;
     }
 }
 #define PORT(n) op[0x100 + ((n) - 1) * 4]
 enum { KEEP = 1 << 9 | 3 << 14 | 7 << 25, CHG = 0x7f << 17 };
+/* Every device is reset first, also one that the BIOS has used: it forgets the number the BIOS gave it. */
+static bool port_reset(u32 n, bool warm) { u32 v = PORT(n); PORT(n) = (v & KEEP) | (warm ? 1u << 31 : 16); u64 e = rdtsc() + tsc_khz * 500; while (!((v = PORT(n)) & 1 << 21) && rdtsc() < e) __asm__ volatile("pause"); nap(20); v = PORT(n); PORT(n) = (v & KEEP) | (v & CHG); nap(10); return (PORT(n) & 3) == 3; }
 static void port_look(u32 n) {
     u32 v = PORT(n); PORT(n) = (v & KEEP) | (v & CHG); Dev *d = NULL; for (int i = 1; i <= NDEV; i++) if (dev[i].used && !dev[i].up && dev[i].rootport == n) d = &dev[i];
     if (d && (!(v & 1) || v & 1 << 17)) { detach(d); d = NULL; } if (d || !(v & 1)) return;
-    nap(100); v = PORT(n); if (!(v & 1)) return; if (!(v & 2)) { PORT(n) = (v & KEEP) | 16; u64 e = rdtsc() + tsc_khz * 300; while (!((v = PORT(n)) & 1 << 21) && rdtsc() < e) __asm__ volatile("pause"); nap(10); v = PORT(n); PORT(n) = (v & KEEP) | (v & CHG); if (!(v & 2)) return; }
-    attach(NULL, n, v >> 10 & 15);
+    nap(100); for (int i = 0; i < 4; i++) { if (port_reset(n, false) && attach(NULL, n, PORT(n) >> 10 & 15)) return; v = PORT(n); if (!(v & 1)) return; nap(100); } kprintf("USB: port %u did not answer well (%x)\n", n, PORT(n));
 }
 static void work(void) {
     if (busy) return; busy = true; op[1] = 8 | 16; ir[0] |= 1; events();
@@ -221,10 +224,21 @@ static bool start(u32 at) {
     if (msi) pr_w(at, 4, (pr(at, 4) & 0xffff) | 1u << 10); else { irq = (int)(pr(at, 0x3c) & 255); if (irq > 0 && irq < 16) pic_open(irq); else irq = -1; }
     op[0] |= 1 | 4; t = rdtsc() + tsc_khz * 100; while (op[1] & 1 && rdtsc() < t) {} live = !(op[1] & 1); return live;
 }
-static u32 find(u32 bus, int depth) {
+static int seen, want; static u32 find(u32 bus, int depth) {
     for (u32 d = 0; d < 32; d++) for (u32 fn = 0; fn < 8; fn++) { u32 at = 1u << 31 | bus << 16 | d << 11 | fn << 8, id = pr(at, 0); if (id == ~0u) { if (!fn) break; continue; } u32 cls = pr(at, 8) >> 8, hdr = pr(at, 12) >> 16 & 255;
-        if (cls >> 8 == 0x604 && depth < 8) { u32 sub = pr(at, 0x18) >> 8 & 255; u32 r = sub > bus ? find(sub, depth + 1) : 0; if (r) return r; } if (cls == 0x0c0330 && start(at)) return usb_pci = at; if (!fn && !(hdr & 0x80)) break; } return 0;
+        if (cls >> 8 == 0x604 && depth < 8) { u32 sub = pr(at, 0x18) >> 8 & 255; u32 r = sub > bus ? find(sub, depth + 1) : 0; if (r) return r; } if (cls == 0x0c0330 && seen++ >= want && start(at)) return usb_pci = at; if (!fn && !(hdr & 0x80)) break; } return 0;
 }
 static i64 g_usb(Node *n, char *b, size_t m) { (void)n; size_t o = 0; for (int i = 1; i <= NDEV && o < m; i++) if (dev[i].used) { int f = 0; for (int k = 0; k < dev[i].nep; k++) f += dev[i].ep[k].nf; o += (size_t)snprintf(b + o, m - o, "%d port %u%s speed %u %04x:%04x class %u %s\n", i, dev[i].port, dev[i].up ? " of a hub" : "", dev[i].speed, dev[i].vid, dev[i].pid, dev[i].cls, dev[i].hubports ? "hub" : dev[i].net ? "network" : dev[i].msd ? "stick" : f ? "input" : "-"); } return (i64)MIN(o, m); }
+static int nth;      /* which controller of the machine is in use */
+static void ports_on(void) { nap(20); for (u32 n = 1; n <= nports; n++) { u32 v = PORT(n); if (!(v & 1 << 9)) PORT(n) = (v & KEEP) | 1 << 9; } nap(100); for (u32 n = 1; n <= nports; n++) if (PORT(n) & 1) portmask[n / 64] |= 1ul << n % 64; work(); }
+/* Waits for what takes longer to wake: fast sticks train their line first, and some need a push. True when something new came. */
+bool usb_more(u32 ms); bool usb_more(u32 ms) {
+    if (!live) return false; int had = 0, now = 0; for (int i = 1; i <= NDEV; i++) had += dev[i].used; u64 e = rdtsc() + tsc_khz * ms, half = e - tsc_khz * (ms / 2); bool pushed = false;
+    while (rdtsc() < e) { nap(50); for (u32 n = 1; n <= nports; n++) { bool known = false; for (int i = 1; i <= NDEV; i++) known |= dev[i].used && !dev[i].up && dev[i].rootport == n; u32 v = PORT(n), ls = v >> 5 & 15; if (v & 1 && !known && v & 1 << 17) portmask[n / 64] |= 1ul << n % 64; if (rdtsc() > half && !pushed && !(v & 1) && (ls == 6 || ls == 10)) port_reset(n, true); } if (rdtsc() > half) pushed = true;
+        work(); now = 0; for (int i = 1; i <= NDEV; i++) now += dev[i].used; if (now > had) return true; } return false;
+}
+/* A machine may have several controllers; ours is one at a time. */
+bool usb_next_controller(void); bool usb_next_controller(void) { if (!usb_pci) return false; int from = nth; seen = 0; want = from + 1; live = false; op[0] &= ~1u; nap(20); pr_w(usb_pci, 4, pr(usb_pci, 4) & 0xfffb); sd = nd = NULL; memset(dev, 0, sizeof dev); memset(portmask, 0, sizeof portmask); hubwork = 0; u32 was = usb_pci; if (!find(0, 0)) { usb_pci = was; return false; } nth = want; kprintf("USB: looking at controller %d\n", nth + 1); ports_on(); return true; }
+void usb_say(void); void usb_say(void) { if (!usb_pci) { kprintf("USB: no controller\n"); return; } kprintf("USB: controller %x:%x, %u ports:", pr(usb_pci, 0) & 0xffff, pr(usb_pci, 0) >> 16, nports); if (live) for (u32 n = 1; n <= nports; n++) kprintf(" %u:%x", n, PORT(n)); kprintf("\n"); for (int i = 1; i <= NDEV; i++) if (dev[i].used) kprintf("  port %u%s speed %u %x:%x class %u%s\n", dev[i].port, dev[i].up ? " of a hub" : "", dev[i].speed, dev[i].vid, dev[i].pid, dev[i].cls, dev[i].msd ? " stick" : ""); }
 void usb_start(void); void usb_init(void) { mkgen("/proc/krox-usb", g_usb); usb_start(); }
-void usb_start(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "usbcfg=", 7)) cfg0 = (u32)(o[7] - '0'); static bool once; if (once) return; once = true; if (!find(0, 0)) return; nap(20); for (u32 n = 1; n <= nports; n++) { u32 v = PORT(n); if (!(v & 1 << 9)) PORT(n) = (v & KEEP) | 1 << 9; } nap(100); for (u32 n = 1; n <= nports; n++) if (PORT(n) & 1) portmask[n / 64] |= 1ul << n % 64; work(); }
+void usb_start(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "usbcfg=", 7)) cfg0 = (u32)(o[7] - '0'); static bool once; if (once) return; once = true; if (!find(0, 0)) return; ports_on(); }

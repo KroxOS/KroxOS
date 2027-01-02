@@ -1,6 +1,6 @@
 # KroxOS
 
-Kendi masaüstü ve sıfırdan yazılmış kendi çekirdeği (**Krox**) olan, Windows .exe programlarını açan bir işletim sistemi. Sürüm 1.4.
+Kendi masaüstü ve sıfırdan yazılmış kendi çekirdeği (**Krox**) olan, Windows .exe programlarını açan bir işletim sistemi. Sürüm 1.5.
 
 İndir: [Releases](https://github.com/KroxOS/KroxOS/releases/latest) | Gelişmeler: [instagram.com/kroxos.tr](https://www.instagram.com/kroxos.tr)
 
@@ -31,7 +31,7 @@ Her paket imzalıdır; imzası tutmayan hiçbir şey kurulmaz.
 ## Güvenlik durumu
 Krox çekirdeği genç bir çekirdektir; önemli hesaplarını ve işini ona emanet etme. Günlük KroxOS'ta Linux çekirdeği çalışır.
 
-1.4'ten sonra, bu depodaki kodda olanlar (yayınlanan 1.4 paketinde **yok**, 1.5 ile gelecek):
+1.5 ile gelenler (1.4 ve öncesinde **yok**, güncelle):
 - Rastgele sayılar ChaCha20 ile üretilir. 1.4'te tahmin edilebiliyordu.
 - Çekirdeğin kodu yazılamaz, verisi çalıştırılamaz; SMEP, SMAP ve UMIP işlemcide varsa açılır, yığın koruması vardır, programın yığını her açılışta başka yerdedir.
 - Kodu baştan okuyup normal bir kullanıcının yapabildiği, yapmaması gereken işler bulundu ve kapatıldı. Her biri `tests/hole_test.c` ile yeniden denenir.

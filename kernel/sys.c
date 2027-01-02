@@ -106,7 +106,7 @@ static i64 do_mmap(u64 a, u64 len, u32 prot, u32 fl, int fd, u64 off) {
     if (!f->n || (f->n->mode & S_FMT) != S_REG || f->n->gen) return -ENODEV; return mm_map(m, a, len, prot & 7, k, f->n, off, 0);
 }
 static u64 clk(int c) { switch (c) { case 0: case 5: case 11: return boot_real + now_ns(); case 2: { u64 t = 0; EACH(i, &cur->p->threads) t += OF(i, Thread, inproc)->ut + OF(i, Thread, inproc)->st; return t * 1000000 / tsc_khz; } case 3: return (cur->ut + cur->st) * 1000000 / tsc_khz; default: return now_ns(); } }
-char hostname[65] = "krox"; void proc_uname(char *b) { static const char *f[] = { "Krox", "krox", "6.8.0-krox", "Krox kernel 1.4, written from scratch", "x86_64", "(none)" }; memset(b, 0, 390); for (int i = 0; i < 6; i++) memcpy(b + i * 65, f[i], strlen(f[i])); memset(b + 65, 0, 65); memcpy(b + 65, hostname, strlen(hostname)); }
+char hostname[65] = "krox"; void proc_uname(char *b) { static const char *f[] = { "Krox", "krox", "6.8.0-krox", "Krox kernel 1.5, written from scratch", "x86_64", "(none)" }; memset(b, 0, 390); for (int i = 0; i < 6; i++) memcpy(b + i * 65, f[i], strlen(f[i])); memset(b + 65, 0, 65); memcpy(b + 65, hostname, strlen(hostname)); }
 static char **strs(u64 u, i64 *err) {      /* the words for a new program: at most 2 MB, each counted with its place in the list */
     int n = 0, cap = 32; size_t tot = 0; char **v = kmalloc((size_t)cap * 8), *t = kmalloc(4080); *err = 0;
     if (u) for (;;) {
