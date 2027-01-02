@@ -63,6 +63,12 @@ static i64 set_area(u64 u) {
 }
 void net_irq(int); void usb_irq(int); bool msi_to(u32 *dest); bool msi_to(u32 *dest) { if (!la) return false; *dest = x2 ? la_r(0x20) : la_r(0x20) >> 24; return *dest < 256; }      /* where a device sends its interrupt straight to the processor */
 void pic_open(int n) { if (n >= 8) outb(0xa1, inb(0xa1) & (u8)~(1 << (n - 8))); else outb(0x21, inb(0x21) & (u8)~(1 << n)); }
+/* Newer machines bring the keyboard's interrupt only through the IOAPIC; then the old controller is not to bring it as well. */
+static void irq_new(int n, u32 vec) {
+    extern u32 ioapic_of(int n, u32 *pin, u32 *how); u32 pin, how, at = ioapic_of(n, &pin, &how), dest; extern void map_regs(u64, u64); if (!at || !msi_to(&dest)) return; map_regs(at, 0x20); volatile u32 *io = P2V((u64)at);
+    io[0] = 1; if ((io[4] >> 16 & 255) < pin) return; io[0] = 0x11 + pin * 2; io[4] = dest << 24; io[0] = 0x10 + pin * 2; io[4] = vec | how; if (n >= 8) outb(0xa1, inb(0xa1) | (u8)(1 << (n - 8))); else outb(0x21, inb(0x21) | (u8)(1 << n));
+}
+void irq_input(void); void irq_input(void) { irq_new(1, 0x44); irq_new(12, 0x45); }
 static void eoi(u64 n) { if (n >= 40) outb(0xa0, 0x20); outb(0x20, 0x20); }
 static void trap_do(Regs *r);
 /* From a program, or out of the sleep of an idle processor, the lock is taken first. Towards a program user_exit gives it back. */
@@ -74,6 +80,7 @@ static void trap_do(Regs *r) {
         eoi(n); rng_event((u32)n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { la_w(0xb0, 0); tick(r); if (user && resched) schedule(); return; }
+    if (n == 0x44 || n == 0x45) { la_w(0xb0, 0); rng_event((u32)n); if (n == 0x44) kbd_irq(); else mouse_irq(); if (user && resched) schedule(); return; }
     if (n == 0x41) { la_w(0xb0, 0); rng_event(0x41); usb_irq(-1); if (user && resched) schedule(); return; }
     if (n == 0x43) { la_w(0xb0, 0); if (user && resched) schedule(); return; }
     if (n == 0xff) return; if (n == 0x80 && user) { r->rax = (u64)((u32)r->rax == 243 ? set_area((u32)r->rbx) : -ENOSYS); return; }      /* the one old call Wine makes from 64-bit code */
@@ -131,7 +138,7 @@ void kmain(u32 mb) {
     kprintf("\033[1;31mKrox\033[0m kernel 1.5, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init(); kprintf("starting the other processors\n");
     { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } } guard_map(); rng_add(&boot_real, 8); kprintf("memory is guarded\n");
-    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); kprintf("files, keyboard\n"); input_init(); kprintf("USB\n"); { extern void usb_init(void); usb_init(); } kprintf("network, sound\n"); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); kprintf("files, keyboard\n"); input_init(); kprintf("USB\n"); { extern void usb_init(void); usb_init(); extern void i2c_init(void); i2c_init(); } kprintf("network, sound\n"); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
     { char g[4] = ""; extern void guard_test(int); if (opt("guardtest=", g, 4)) guard_test(g[0] - '0'); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);

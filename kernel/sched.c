@@ -9,7 +9,7 @@
    There is no fixed tick. The clock is set to the next moment something is due; with nothing to do the processor sleeps. */
 #include "k.h"
 void switch_to(u64 *old, u64 new_); void new_thread(void); void set_kstack(u64);
-Thread *cur; List procs; int nprocs; u64 stat_ctx, stat_fork; enum { LV = 4 }; static List qs[LV], timed; bool resched; static u64 ran_at[LV], tick_last; static bool arm_; static u64 armed = ~0ul, soft_at = ~0ul, slice_end; void net_tick(u64); u64 net_next(void); static List tid_hash[256]; static int next_tid = 1; static u64 idle_ksp; static Thread *corpse; u64 idle_tsc;
+Thread *cur; List procs; int nprocs; u64 stat_ctx, stat_fork; enum { LV = 4 }; static List qs[LV], timed; bool resched; static u64 ran_at[LV], tick_last; static bool arm_; static u64 armed = ~0ul, soft_at = ~0ul, slice_end; void net_tick(u64); u64 net_next(void); void i2c_tick(u64); u64 i2c_next(void); static List tid_hash[256]; static int next_tid = 1; static u64 idle_ksp; static Thread *corpse; u64 idle_tsc;
 enum { KSTACK = 4 };
 /* What belongs to the processor that holds the lock (smp.c). */
 void sched_swap(Cpu *c, bool in); void sched_swap(Cpu *c, bool in) { if (in) { cur = c->cur; resched = c->resched; arm_ = c->arm; armed = c->armed; slice_end = c->slice_end; idle_ksp = c->idle_ksp; tick_last = c->last; } else { c->cur = cur; c->resched = resched; c->arm = arm_; c->armed = armed; c->slice_end = slice_end; c->idle_ksp = idle_ksp; c->last = tick_last; } }
@@ -32,7 +32,7 @@ void timer_soon(u64 at) { if (at && at < soft_at) { soft_at = at; arm_ = true; }
 /* One of the others wakes up by then anyway and looks at everything that is due. */
 static bool seen_to(u64 at, u64 n) { if (smp) for (int c = 0; c < ncpu; c++) if (c != (int)me() && cpus[c].armed > n && cpus[c].armed <= at) return true; return false; }
 static void arm(void) {
-    arm_ = false; u64 n = now_ns(), at = soft_at; at = MIN(at, net_next()); if (!lempty(&timed)) at = MIN(at, OF(timed.n, Thread, tq)->wake_at); if (seen_to(at, n)) at = ~0ul;
+    arm_ = false; u64 n = now_ns(), at = soft_at; at = MIN(at, MIN(net_next(), i2c_next())); if (!lempty(&timed)) at = MIN(at, OF(timed.n, Thread, tq)->wake_at); if (seen_to(at, n)) at = ~0ul;
     if (cur && (smp || top_level() < LV)) at = MIN(at, slice_end);
     if (cur && (cur->p->vt[0] || cur->p->vt[1])) at = MIN(at, n + 4000000);
     if (cur && cur->p->box) at = MIN(at, box_due(cur->p->box, n));
@@ -92,7 +92,7 @@ int poll_sleep(u64 deadline) { return snooze(deadline, true); }
 void proc_timers(u64 now);
 void tick(Regs *r) {
     u64 n = now_ns(), dt = MIN(n - tick_last, 5000000ul); tick_last = n; armed = ~0ul; arm_ = true;
-    run_timers(); if (n >= net_next()) net_tick(n);
+    run_timers(); if (n >= net_next()) net_tick(n); if (n >= i2c_next()) i2c_tick(n);
     if (n >= soft_at) { soft_at = ~0ul; proc_timers(n); }
     if (!cur || !(r->cs & 3)) return;
     for (int i = 0; i < 2; i++) { u64 *v = &cur->p->vt[i]; if (*v) { if (*v > dt) *v -= dt; else { *v = cur->p->viv[i]; sig_send(cur->p, i ? SIGPROF : SIGVTALRM, NULL); } } }
