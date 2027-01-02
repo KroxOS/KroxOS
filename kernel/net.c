@@ -125,8 +125,8 @@ static Sock *udp_find(u32 rip, u16 rport, u16 port) { Sock *best = NULL; EACH(i,
 static void dhcp_in(const u8 *d, u32 n);
 static void udp_in(u32 src, u32 dst, const u8 *u, u32 n) {
     if (n < 8) return; u16 sp, dp, l; memcpy(&sp, u, 2); memcpy(&dp, u + 2, 2); memcpy(&l, u + 4, 2); u32 ln = SW16(l); if (ln < 8 || ln > n) return; if ((u[6] | u[7]) && sum(u, ln, pseudo(src, dst, 17, ln)) != 0xffff) return;
-    if (dp == SW16(68)) { dhcp_in(u + 8, ln - 8); return; } Sock *s = udp_find(src, sp, dp); if (!s || s->qlen + ln > SOCKBUF) return;
-    Msg *m = kmalloc(sizeof *m + ln); memset(m, 0, sizeof *m); m->len = ln - 8; memcpy(m->d, u + 8, ln - 8); m->name = kzalloc(16); m->name[0] = 2; memcpy(m->name + 2, &sp, 2); memcpy(m->name + 4, &src, 4); m->nlen = 16; laddt(&s->q, &m->l); s->qlen += m->len; s->act++; wq_wake(&s->wq);
+    if (dp == SW16(68)) { dhcp_in(u + 8, ln - 8); return; } Sock *s = udp_find(src, sp, dp); if (!s || s->qlen + ln > SOCKBUF || s->qn >= SOCKMSG) return;
+    Msg *m = kmalloc(sizeof *m + ln); memset(m, 0, sizeof *m); m->len = ln - 8; memcpy(m->d, u + 8, ln - 8); m->name = kzalloc(16); m->name[0] = 2; memcpy(m->name + 2, &sp, 2); memcpy(m->name + 4, &src, 4); m->nlen = 16; laddt(&s->q, &m->l); s->qn++; s->qlen += m->len; s->act++; wq_wake(&s->wq);
 }
 
 /* ================= TCP ================= */
@@ -172,7 +172,7 @@ i64 tcp_connect(Sock *s, u32 ip, u16 port) {
 }
 static void deliver(Tcb *t, const u8 *d, u32 n) {
     Sock *s = t->q->peer; t->rcv += n; if (!s || !n) return; Msg *last = lempty(&s->q) ? NULL : OF(s->q.p, Msg, l);
-    if (last && sizeof(Msg) + last->len + n <= ksize(last)) { memcpy(last->d + last->len, d, n); last->len += n; } else { Msg *m = kmalloc(sizeof *m + (n > 700 ? 11800u : MAX(n, 700u))); memset(m, 0, sizeof *m); m->len = n; memcpy(m->d, d, n); laddt(&s->q, &m->l); }
+    if (last && sizeof(Msg) + last->len + n <= ksize(last)) { memcpy(last->d + last->len, d, n); last->len += n; } else { Msg *m = kmalloc(sizeof *m + (n > 700 ? 11800u : MAX(n, 700u))); memset(m, 0, sizeof *m); m->len = n; memcpy(m->d, d, n); laddt(&s->q, &m->l); s->qn++; }
     s->qlen += n; s->act++; wq_wake(&s->wq);
 }
 static void got_fin(Tcb *t) { if (t->fin_got) return; t->fin_got = true; t->rcv++; t->ackdue = true; t->q->shut_w = true; if (t->q->peer) { t->q->peer->act++; wq_wake(&t->q->peer->wq); } }
@@ -186,12 +186,12 @@ static void tcp_in(u32 src, u32 dst, const u8 *h, u32 n) {
         t->st = OPEN; t->una = ack; t->rcv = seq + 1; t->adv = t->rcv + 65535; t->swnd = wnd; t->cwnd = 10 * t->mss; t->rto_at = 0; t->tries = 0; if (t->t_at) { t->srtt = now - t->t_at; t->rttv = t->srtt / 2; t->rto = MAX(200000000ul, t->srtt + 4 * t->rttv); t->t_at = 0; } t->ackdue = true;
         q->connected = true; Sock *s = q->peer; if (s) { s->connecting = false; s->connected = true; s->act++; wq_wake(&s->wq); } out(t); if (t->ackdue) seg(t, t->nxt, ACK, 0, 0); return;
     }
-    if (fl & RST) { if (sd(seq, t->rcv) >= 0 && sd(seq, t->adv) <= 0) tcp_end(t, t->fin_got && t->fin_acked ? 0 : ECONNRESET); return; } if (fl & SYN || !(fl & ACK)) { t->ackdue = true; return; }
+    if (fl & RST) { if (seq == t->rcv) tcp_end(t, t->fin_got && t->fin_acked ? 0 : ECONNRESET); else if (sd(seq, t->rcv) >= 0 && sd(seq, t->adv) <= 0) t->ackdue = true; return; }      /* a guess into the window does not end it (RFC 5961) */ if (fl & SYN || !(fl & ACK)) { t->ackdue = true; return; }
     /* what the other side has of ours */
     wnd <<= t->ws; if (sd(ack, t->top) > 0) { t->ackdue = true; return; }
     if (sd(ack, t->una) > 0) {
         u32 k = ack - t->una, got = MIN(k, q->qlen); if (k > q->qlen) t->fin_acked = true; q->qlen -= got;
-        while (got) { Msg *m = OF(q->q.n, Msg, l); u32 z = MIN(got, m->len - m->off); m->off += z; got -= z; if (m->off == m->len) { ldel(&m->l); msg_free(m); } }
+        while (got) { Msg *m = OF(q->q.n, Msg, l); u32 z = MIN(got, m->len - m->off); m->off += z; got -= z; if (m->off == m->len) { ldel(&m->l); q->qn--; msg_free(m); } }
         t->una = ack; if (sd(t->nxt, t->una) < 0) t->nxt = t->una; t->dups = 0; t->tries = 0; if (t->t_at && sd(ack, t->t_seq) >= 0) { u64 r = now - t->t_at; t->t_at = 0; u64 df = r > t->srtt ? r - t->srtt : t->srtt - r; t->rttv = (3 * t->rttv + df) / 4; t->srtt = (7 * t->srtt + r) / 8; } t->rto = MAX(200000000ul, t->srtt + 4 * t->rttv);
         t->cwnd = MIN(t->cwnd + (t->cwnd < t->ssth ? MIN(k, 2 * t->mss) : MAX(1u, t->mss * t->mss / t->cwnd)), 4u << 20); t->rto_at = 0; wq_wake(&q->wq);
     } else if (ack == t->una && !n && !(fl & FIN) && wnd == t->swnd && t->nxt != t->una && ++t->dups == 3) { t->ssth = MAX((t->nxt - t->una) / 2, 2 * t->mss); t->cwnd = t->ssth; t->t_at = 0; u32 z = MIN(t->mss, q->qlen); if (z) seg(t, t->una, ACK, 0, z); }
@@ -236,7 +236,7 @@ static void dhcp_tick(u64 now) { if (now < dnext) return; if (dst_ == 3) { dhcp_
 /* ================= in and out ================= */
 static void eth_in(u8 *f, u32 n) {
     if (drop && rnd() % drop == 0) return; rxb += n; rxp++; if (n < 34) return; if (f[12] == 8 && f[13] == 6) { arp_in(f, n); return; } if (f[12] != 8 || f[13]) return; if (memcmp(f, mac, 6) && !(f[0] & 1)) return;
-    u8 *p = f + 14; n -= 14; u32 hl = (p[0] & 15) * 4, len = (u32)p[2] << 8 | p[3]; if (p[0] >> 4 != 4 || hl < 20 || len < hl || len > n || sum(p, hl, 0) != 0xffff || (p[6] & 0x3f) | p[7]) return; u32 src, dst; memcpy(&src, p + 12, 4); memcpy(&dst, p + 16, 4);
+    u8 *p = f + 14; n -= 14; u32 hl = (p[0] & 15) * 4, len = (u32)p[2] << 8 | p[3]; if (p[0] >> 4 != 4 || hl < 20 || len < hl || len > n || sum(p, hl, 0) != 0xffff || (p[6] & 0x3f) | p[7]) return; u32 src, dst; memcpy(&src, p + 12, 4); memcpy(&dst, p + 16, 4); if ((u8)src == 127 || (net_ip && src == net_ip)) return;      /* nobody out there is this machine */
     u8 *d = p + hl; n = len - hl; if (p[9] == 17) { udp_in(src, dst, d, n); return; } if (!net_ip || dst != net_ip) return; if (p[9] == 6) tcp_in(src, dst, d, n);
     else if (p[9] == 1 && n >= 8) {
         if (d[0] == 8 && n <= 1480) { u8 *o = ip_new(src, 1); if (o) { memcpy(o, d, n); o[0] = 0; o[2] = o[3] = 0; u16 c = (u16)~sum(o, n, 0); memcpy(o + 2, &c, 2); ip_go(n); } }                 /* are you there? */
