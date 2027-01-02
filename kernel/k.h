@@ -59,6 +59,7 @@ enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_WC = 1 << 3 | 0, PTE_IMG = 1 << 9 /*
 #define PTE_NX (1ul << 63)
 Mm *mm_new(void); Mm *mm_fork(Mm *); void mm_put(Mm *); void mm_use(Mm *); int mm_fault(Mm *, u64 addr, bool write, bool exec, bool may_sleep); Vma *vma_at(Mm *, u64);
 i64 mm_map(Mm *, u64 addr, u64 len, u32 prot, u32 flags, struct Node *, u64 off, u64 phys); i64 mm_unmap(Mm *, u64, u64); i64 mm_protect(Mm *, u64, u64, u32); i64 mm_remap(Mm *, u64, u64, u64, u32, u64); u64 mm_phys(Mm *, u64);
+u64 rnd(void); void rng_get(void *, size_t), rng_add(const void *, size_t), rng_event(u32 what), rng_init(void), guard_early(void), guard_cpu(void), guard_map(void); extern bool has_smap, has_smep;      /* guard.c */
 void mm_drop_file(struct Node *, u64 from);
 enum { PROT_R = 1, PROT_W = 2, PROT_X = 4, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_FIXED = 16, MAP_ANON = 32, MAP_GROWSDOWN = 256, MAP_NORESERVE = 0x4000, MAP_POPULATE = 0x8000, MAP_FIXED_NOREPLACE = 0x100000 };
 int copy_in(void *k, const void *u, size_t n); int copy_out(void *u, const void *k, size_t n); i64 str_in(char *k, const void *u, size_t max); /* 0 or -EFAULT */

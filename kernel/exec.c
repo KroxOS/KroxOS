@@ -18,7 +18,6 @@ static i64 load(Mm *m, Node *n, Eh *h, u64 bias, u64 *phva, u64 *end, u64 *base)
     }
     *end = hi + bias; *base = bias; return (i64)(h->entry + bias);
 }
-static u64 seed = 0x9e3779b97f4a7c15; u64 rnd(void) { seed ^= rdtsc(); seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed * 0x2545f4914f6cdd1d; }
 void vfork_done(Thread *);
 i64 do_exec(const char *path, char **argv, char **envp, Regs *r) {
     char inter[256]; char *name = kstrdup(path), *extra[8]; int nx = 0; i64 e = -ENOEXEC; Node *n = NULL; Eh h;
@@ -40,11 +39,11 @@ i64 do_exec(const char *path, char **argv, char **envp, Regs *r) {
     /* past here the old program is gone: other threads end first */
     Proc *p = cur->p; if (p->nthreads > 1) { EACH(i, &p->threads) { Thread *t = OF(i, Thread, inproc); if (t != cur) { t->killed = true; if (t->state == T_STOP) t->state = T_SLEEP; wake_t(t); poke(t); } } while (p->nthreads > 1) yield(); ldel(&cur->hash); cur->tid = p->pid; extern void rehash(Thread *); rehash(cur); }
     Mm *m = mm_new(), *old = p->mm; p->mm = m; mm_use(m); vfork_done(cur); mm_put(old);
-    u64 phva = 0, end = 0, base = 0, x1 = 0, x2 = 0, ibase = 0; u64 slide = (rnd() & 0xffffff) * PG; m->hint = 0x7f0000000000 + slide; m->stack_lo = 0x7ffffff00000 - (64ul << 20);
-    mm_map(m, 0x7ffffff00000 - 0x21000, 0x21000, PROT_R | PROT_W, MAP_PRIVATE | MAP_FIXED | MAP_GROWSDOWN, NULL, 0, 0);
+    u64 phva = 0, end = 0, base = 0, x1 = 0, x2 = 0, ibase = 0; u64 slide = (rnd() & 0xffffff) * PG; m->hint = 0x7f0000000000 + slide; u64 top = 0x7ffffff00000 - (rnd() & 0x3fffff) * PG; m->stack_lo = top - (64ul << 20);
+    mm_map(m, top - 0x21000, 0x21000, PROT_R | PROT_W, MAP_PRIVATE | MAP_FIXED | MAP_GROWSDOWN, NULL, 0, 0);
     i64 ent = load(m, n, &h, h.type == 3 ? 0x555555554000 + (rnd() & 0xffff) * PG : 0, &phva, &end, &base), go = ent; if (ent < 0) { if (in) node_put(in); goto dead; }
     if (in) { go = load(m, in, &ih, 0, &x1, &x2, &ibase); node_put(in); if (go < 0) goto dead; }
-    m->brk0 = m->brk = UP(end, PG) + (rnd() & 0xfff) * PG; u64 sp = 0x7ffffff00000 - 16; int argc = 0, envc = 0; while (envp && envp[envc]) envc++; while (argv && argv[argc]) argc++;
+    m->brk0 = m->brk = UP(end, PG) + (rnd() & 0xfff) * PG; u64 sp = top - 16 - (rnd() & 0xff0); int argc = 0, envc = 0; while (envp && envp[envc]) envc++; while (argv && argv[argc]) argc++;
     int skip = nx && argc ? 1 : 0, tot = nx + argc - skip; u64 *pt = kmalloc((size_t)(tot + envc + 1) * 8);
 #define PUSHS(s) ({ size_t _l = strlen(s) + 1; sp -= _l; if (copy_out((void *)sp, s, _l)) goto dead2; sp; })
     u64 fnp = PUSHS(name); m->env1 = sp; for (int i = envc; i-- > 0;) pt[tot + i] = PUSHS(envp[i]); m->env0 = m->arg1 = sp; for (int i = tot; i-- > 0;) pt[i] = PUSHS(i < nx ? extra[i] : argv[i - nx + skip]); m->arg0 = sp;

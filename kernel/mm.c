@@ -145,7 +145,7 @@ i64 mm_map(Mm *m, u64 a, u64 len, u32 prot, u32 fl, Node *n, u64 off, u64 phys) 
     len = UP(len, PG); if (!len || off & (PG - 1)) return -EINVAL;
     if (len > USER_END) return -ENOMEM;
     if (fl & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
-        if (a & (PG - 1) || a > USER_END - len) return -EINVAL;
+        if (a & (PG - 1) || a > USER_END - len) return -EINVAL; if (a < 0x10000) return -EPERM;      /* nobody lies where a forgotten pointer leads */
         if (fl & MAP_FIXED_NOREPLACE) { int i = find(m, a); if (i < m->nv && m->v[i].a < a + len) return -EEXIST; } else mm_unmap(m, a, len);
     } else {
         a = UP(a, PG); bool ok = false;
@@ -268,8 +268,8 @@ int copy_in(void *k, const void *u, size_t n) { return user_ok(u, n) ? ucopy(k, 
 int copy_out(void *u, const void *k, size_t n) { return user_ok(u, n) ? ucopy(u, k, n) : -EFAULT; }
 i64 str_in(char *k, const void *u, size_t max) { if (!user_ok(u, 1)) return -EFAULT; return ustr(k, u, MIN(max, USER_END - (u64)u)); }
 /* Tables of the firmware lie in memory we do not hand out, which may not be visible yet. */
-void *see(u64 phys, u64 len); void *see(u64 phys, u64 len) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS, *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); if (!(pd[v >> 21 & 511] & 1)) { pd[v >> 21 & 511] = a | 0x83; __asm__ volatile("invlpg (%0)" : : "r"(v)); } } return P2V(phys); }
+void *see(u64 phys, u64 len); void *see(u64 phys, u64 len) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS, *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); if (!(pd[v >> 21 & 511] & 1)) { pd[v >> 21 & 511] = a | 0x83 | PTE_NX; __asm__ volatile("invlpg (%0)" : : "r"(v)); } } return P2V(phys); }
 /* Makes device memory visible to the kernel, write combining. */
-static void map_big(u64 phys, u64 len, u64 fl) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS; u64 *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); pd[v >> 21 & 511] = a | 0x83 | fl; __asm__ volatile("invlpg (%0)" : : "r"(v)); } }
+static void map_big(u64 phys, u64 len, u64 fl) { for (u64 a = DOWN(phys, 2ul << 20); a < phys + len; a += 2ul << 20) { u64 v = a + PHYS; u64 *pd = step(step(pml4, v >> 39 & 511, 3), v >> 30 & 511, 3); pd[v >> 21 & 511] = a | 0x83 | fl | PTE_NX; __asm__ volatile("invlpg (%0)" : : "r"(v)); } }
 void map_dev(u64 phys, u64 len) { map_big(phys, len, 8); }           /* the screen: writes may gather */
 void map_regs(u64 phys, u64 len) { map_big(phys, len, 0x18); }     /* registers: each access at once */

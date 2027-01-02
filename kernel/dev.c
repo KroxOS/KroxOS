@@ -138,10 +138,12 @@ u64 rnd(void);
 static i64 null_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return 0; } static i64 null_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)p; return (i64)n; }
 static i64 zero_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; static const u8 z[PG]; for (size_t d = 0; d < n; d += PG) if (copy_out((u8 *)u + d, z, MIN(n - d, PG))) return -EFAULT; return (i64)n; }
 static i64 full_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return -ENOSPC; }
-static i64 rand_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; for (size_t d = 0; d < n; d += 8) { u64 v = rnd(); if (copy_out((u8 *)u + d, &v, MIN(n - d, 8ul))) return -EFAULT; } return (i64)n; }
+i64 rand_out(u64 u, size_t n); i64 rand_out(u64 u, size_t n) { u8 b[256]; size_t d = 0; while (d < n) { size_t k = MIN(n - d, sizeof b); rng_get(b, k); if (copy_out((u8 *)u + d, b, k)) return d ? (i64)d : -EFAULT; d += k; if (!(d & 0xffff)) breathe(); } memset(b, 0, sizeof b); __asm__ volatile("" : : "r"(b) : "memory"); return (i64)n; }
+static i64 rand_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; return rand_out((u64)u, MIN(n, 1ul << 25)); }
+static i64 rand_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)p; u8 b[64]; for (size_t d = 0; d < MIN(n, 4096ul); d += 64) { size_t k = MIN(n - d, 64ul); if (copy_in(b, (const u8 *)u + d, k)) return -EFAULT; rng_add(b, k); } return (i64)n; }
 static int always(File *f, PollCtx *c) { (void)f; (void)c; return POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM; }
 static i64 kmsg_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)p; char b[256]; size_t k = MIN(n, 255ul); if (copy_in(b, u, k)) return -EFAULT; ser(b, k); return (i64)n; }
-static const Ops null_ops = { .read = null_rd, .write = null_wr, .poll = always }, zero_ops = { .read = zero_rd, .write = null_wr, .poll = always }, full_ops = { .read = zero_rd, .write = full_wr, .poll = always }, rand_ops = { .read = rand_rd, .write = null_wr, .poll = always }, kmsg_ops = { .read = null_rd, .write = kmsg_wr, .poll = always };
+static const Ops null_ops = { .read = null_rd, .write = null_wr, .poll = always }, zero_ops = { .read = zero_rd, .write = null_wr, .poll = always }, full_ops = { .read = zero_rd, .write = full_wr, .poll = always }, rand_ops = { .read = rand_rd, .write = rand_wr, .poll = always }, kmsg_ops = { .read = null_rd, .write = kmsg_wr, .poll = always };
 
 /* ---- screen memory for programs ---- */
 static i64 fb_ioctl(File *f, u32 c, u64 a) {
