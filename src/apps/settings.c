@@ -145,13 +145,16 @@ static void look_page(GtkWidget *b) {
 
 /* network: says what is true before it lists anything */
 static GtkWidget *net_note;
+static gboolean net_card; static void got_net(gboolean ok, const char *o, gpointer u);
+static gboolean net_again(gpointer u) { (void)u; static int n; if (net_card || n++ > 40) return FALSE; RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); return TRUE; }      /* a card takes some seconds to wake: who opens this early still gets to see it */
 static void got_net(gboolean ok, const char *o, gpointer u) {
+    gboolean waking = ok && strstr(o, "wifi:waking:") != NULL;
     (void)u; gboolean card = FALSE; char *wired = NULL, *wifi = NULL, **l = g_strsplit(ok ? o : "", "\n", -1);
-    for (int i = 0; l[i]; i++) { char **f = g_strsplit(l[i], ":", 4); if (g_strv_length(f) >= 3) { gboolean on = g_str_has_prefix(f[1], "connected"); if (!strcmp(f[0], "wifi")) { card = TRUE; if (on) { g_free(wifi); wifi = g_strdup(f[2]); } } else if (!strcmp(f[0], "ethernet") && on) { g_free(wired); wired = g_strdup(f[2]); } } g_strfreev(f); }
+    for (int i = 0; l[i]; i++) { char **f = g_strsplit(l[i], ":", 4); if (g_strv_length(f) >= 3) { gboolean on = g_str_has_prefix(f[1], "connected"); if (!strcmp(f[0], "wifi") && strcmp(f[1], "waking")) { card = TRUE; if (on) { g_free(wifi); wifi = g_strdup(f[2]); } } else if (!strcmp(f[0], "ethernet") && on) { g_free(wired); wired = g_strdup(f[2]); } } g_strfreev(f); }
     g_strfreev(l); char *t = wired ? g_strdup("You are online through a cable.") : wifi ? g_strdup_printf(T("You are online through %s."), wifi) : g_strdup("You are not online.");
     gtk_label_set_text(GTK_LABEL(net_note), t); g_free(t); g_free(wired); g_free(wifi);
     gtk_widget_set_visible(gtk_widget_get_parent(gtk_widget_get_parent(wifi_list)), card); GtkWidget *again = g_object_get_data(G_OBJECT(wifi_list), "again"); if (again) gtk_widget_set_visible(again, card);
-    if (card) scan(TRUE); else gtk_label_set_text(GTK_LABEL(wifi_note), g_file_test("/run/krox/wifi.failed", G_FILE_TEST_EXISTS) ? "The Wi-Fi card is here, but it did not start. What went wrong is written in /run/krox/wifi.log" : "This computer has no Wi-Fi card that KroxOS can use. In a virtual machine that is normal: it shares the internet of the computer it runs on, and sees it as a cable.");
+    net_card = card; if (card) scan(TRUE); else gtk_label_set_text(GTK_LABEL(wifi_note), waking ? "The Wi-Fi card is waking up..." : g_file_test("/run/krox/wifi.failed", G_FILE_TEST_EXISTS) ? "The Wi-Fi card is here, but it did not start. What went wrong is written in /run/krox/wifi.log" : "This computer has no Wi-Fi card that KroxOS can use. In a virtual machine that is normal: it shares the internet of the computer it runs on, and sees it as a cable.");
 }
 
 /* keyboard */
@@ -225,6 +228,6 @@ int main(int argc, char **argv) {
     gtk_box_pack_start(GTK_BOX(b), text(g_file_test("/run/krox/disk/krox/installed", G_FILE_TEST_EXISTS) ? "KroxOS is installed. Your files stay after a restart." : g_file_test("/run/krox/cd/live/initrd-krox.img", G_FILE_TEST_EXISTS) ? "KroxOS runs from a USB stick, and what you save is gone after a restart. Under Storage you can make it stay." : "KroxOS is running from its disc. What you save is gone after a restart. Install it from the apps menu to keep your files.", "muted"), FALSE, FALSE, 10);
     gtk_box_pack_start(GTK_BOX(h), side_make(), FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(h), stack, TRUE, TRUE, 0); gtk_container_add(GTK_CONTAINER(win), h);
     ram(NULL); g_timeout_add_seconds(2, ram, NULL); ask_modes(); RUN(got_vol, NULL, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@");
-    g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); gtk_widget_hide(up_bar); gtk_window_set_focus(GTK_WINDOW(win), NULL); gtk_widget_set_visible(up_back, g_file_test("/run/krox/disk/updates/current", G_FILE_TEST_EXISTS)); up_look(); RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); go_place(argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1]) ? argv[1] : "wifi");
+    g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL); gtk_widget_show_all(win); gtk_widget_hide(up_bar); gtk_window_set_focus(GTK_WINDOW(win), NULL); gtk_widget_set_visible(up_back, g_file_test("/run/krox/disk/updates/current", G_FILE_TEST_EXISTS)); up_look(); RUN(got_net, NULL, "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"); g_timeout_add_seconds(3, net_again, NULL); go_place(argc > 1 && gtk_stack_get_child_by_name(GTK_STACK(stack), argv[1]) ? argv[1] : "wifi");
     gtk_main(); return 0;
 }
