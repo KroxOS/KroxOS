@@ -1,7 +1,14 @@
 #!/bin/sh
-# Settings asks this for the network. On the Krox kernel there is one card, set up by the kernel itself.
+# Settings asks this for the network. On the Krox kernel a cable is set up by the kernel itself, and Wi-Fi by krox-wifi.
+up() { [ "$(cat /sys/class/net/eth0/operstate 2>/dev/null)" = up ]; }
 case " $* " in
-    *wifi*) exit 0 ;;
-    *TYPE,STATE,CONNECTION*) if [ "$(cat /sys/class/net/eth0/operstate 2>/dev/null)" = up ]; then echo "ethernet:connected:Cable"; else echo "ethernet:disconnected:"; fi ;;
+    *TYPE,STATE,CONNECTION*)
+        s=$(krox-wifi ask state 2>/dev/null); w=$?; n=$(printf '%s' "$s" | cut -f3-)
+        if [ $w = 0 ]; then case "$s" in on*) echo "wifi:connected:$n" ;; *) echo "wifi:disconnected:"; up && echo "ethernet:connected:Cable" ;; esac
+        elif up; then echo "ethernet:connected:Cable"; else echo "ethernet:disconnected:"; fi ;;
+    *" device wifi list "*) c=list; case " $* " in *" --rescan yes "*) c=scan ;; esac
+        krox-wifi ask $c | while IFS="$(printf '\t')" read -r on sig sec known name; do [ "$on" = 1 ] && m='*' || m=; [ "$sec" = open ] && sec=; printf '%s:%s:%s:%s\n' "$m" "$sig" "$sec" "$(printf '%s' "$name" | sed 's/[\\:]/\\&/g')"; done ;;
+    *" device wifi connect "*) r=$(printf '%s\n' "${6:-}" | krox-wifi ask join "$4"); [ $? = 0 ] && exit 0; printf 'krox:%s\n' "$(printf '%s' "$r" | cut -f2-)" >&2; exit 4 ;;
+    *" connection delete id "*) krox-wifi ask forget "$4" >/dev/null ;;
     *) exit 1 ;;
 esac

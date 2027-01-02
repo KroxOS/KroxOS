@@ -12,32 +12,49 @@
 #include <linux/vfio.h>
 struct pci_dev card; static struct pci_bus bus0; const char *fw_dir = "/usr/lib/firmware"; bool pretend;
 static u8 fake_cfg[4096]; static int box = -1, grp = -1, dev = -1, irq = -1; static u64 cfg_at; static void *bar; static size_t bar_len; static char addr[32], drv_before[64];
-enum { ARENA = 64 << 20, UNIT = 256, UNITS = ARENA / UNIT }; static u8 *arena; static const u64 IOVA = 0x10000000; static u32 big[UNITS]; static u8 used[UNITS]; static u32 hint;
+enum { ARENA = 64 << 20, UNIT = 256, UNITS = ARENA / UNIT }; static u8 *arena; static u64 IOVA = 0x10000000; static u32 arena_len = ARENA, units = UNITS; static int own = -1; /* our own kernel: /dev/krox-card */ static u32 big[UNITS]; static u8 used[UNITS]; static u32 hint;
 /* memory for the card */
-void *arena_get(size_t n) { u32 k = (u32)((n + UNIT - 1) / UNIT), run = 0; for (int pass = 0; pass < 2; pass++) { for (u32 i = pass ? 0 : hint; i < UNITS; i++) { if (used[i]) { run = 0; i += big[i] ? big[i] - 1 : 0; continue; } if (++run == k) { u32 a = i + 1 - k; memset(used + a, 1, k); big[a] = k; hint = i + 1; return arena + (size_t)a * UNIT; } } run = 0; hint = 0; } fprintf(stderr, "no memory left for the card\n"); return NULL; }
-void arena_put(void *p) { if (!p) return; u32 a = (u32)((u8 *)p - arena) / UNIT; if (a >= UNITS || !big[a]) { fprintf(stderr, "memory given back twice\n"); abort(); } memset(used + a, 0, big[a]); big[a] = 0; if (a < hint) hint = a; }
-static void *page_get(size_t n) { u32 k = (u32)((n + 4095) / 4096 * 16), run = 0; for (u32 i = 0; i < UNITS; i++) { if (used[i]) { run = 0; continue; } if (!run && i % 16) continue; if (++run == k) { u32 a = i + 1 - k; memset(used + a, 1, k); big[a] = k; return arena + (size_t)a * UNIT; } } return NULL; }
+void *arena_get(size_t n) { u32 k = (u32)((n + UNIT - 1) / UNIT), run = 0; for (int pass = 0; pass < 2; pass++) { for (u32 i = pass ? 0 : hint; i < units; i++) { if (used[i]) { run = 0; i += big[i] ? big[i] - 1 : 0; continue; } if (++run == k) { u32 a = i + 1 - k; memset(used + a, 1, k); big[a] = k; hint = i + 1; return arena + (size_t)a * UNIT; } } run = 0; hint = 0; } fprintf(stderr, "no memory left for the card\n"); return NULL; }
+void arena_put(void *p) { if (!p) return; u32 a = (u32)((u8 *)p - arena) / UNIT; if (a >= units || !big[a]) { fprintf(stderr, "memory given back twice\n"); abort(); } memset(used + a, 0, big[a]); big[a] = 0; if (a < hint) hint = a; }
+static void *page_get(size_t n) { u32 k = (u32)((n + 4095) / 4096 * 16), run = 0; for (u32 i = 0; i < units; i++) { if (used[i]) { run = 0; continue; } if (!run && i % 16) continue; if (++run == k) { u32 a = i + 1 - k; memset(used + a, 1, k); big[a] = k; return arena + (size_t)a * UNIT; } } return NULL; }
 void *dma_get(size_t n, dma_addr_t *at) { u8 *p = page_get(n); if (!p) return NULL; memset(p, 0, n); *at = IOVA + (u64)(p - arena); return p; } void dma_put(void *p, size_t n) { (void)n; arena_put(p); }
-dma_addr_t dma_in(void *p, size_t n, bool to) { (void)to; u8 *b = p; if (b < arena || b + n > arena + ARENA) { fprintf(stderr, "the card was given memory it cannot reach\n"); abort(); } __sync_synchronize(); return IOVA + (u64)(b - arena); } void dma_out(dma_addr_t a, size_t n) { (void)a; (void)n; __sync_synchronize(); }
+dma_addr_t dma_in(void *p, size_t n, bool to) { (void)to; u8 *b = p; if (b < arena || b + n > arena + arena_len) { fprintf(stderr, "the card was given memory it cannot reach\n"); abort(); } __sync_synchronize(); return IOVA + (u64)(b - arena); } void dma_out(dma_addr_t a, size_t n) { (void)a; (void)n; __sync_synchronize(); }
 /* its settings */
-int host_cfg(bool w, unsigned off, unsigned n, u32 *v) { if (off + n > 4096) return -EINVAL; if (pretend) { if (w) memcpy(fake_cfg + off, v, n); else { *v = 0; memcpy(v, fake_cfg + off, n); } return 0; } ssize_t r = w ? pwrite(dev, v, n, (off_t)(cfg_at + off)) : (*v = 0, pread(dev, v, n, (off_t)(cfg_at + off))); return r == (ssize_t)n ? 0 : -EIO; }
+int host_cfg(bool w, unsigned off, unsigned n, u32 *v) { if (off + n > 4096) return -EINVAL; if (own >= 0 && !pretend) { struct { u32 off, n, v; } c = { off, n, w ? *v : 0 }; if (off + n > 256) { if (!w) *v = 0; return -EINVAL; } int r = ioctl(own, w ? 0x5703 : 0x5702, &c); if (!w) *v = c.v; return r ? -EIO : 0; } if (pretend) { if (w) memcpy(fake_cfg + off, v, n); else { *v = 0; memcpy(v, fake_cfg + off, n); } return 0; } ssize_t r = w ? pwrite(dev, v, n, (off_t)(cfg_at + off)) : (*v = 0, pread(dev, v, n, (off_t)(cfg_at + off))); return r == (ssize_t)n ? 0 : -EIO; }
 void *host_bar(int n, size_t *l) { if (n != 2) { *l = 0; return NULL; } *l = bar_len; return bar; }
 /* The card that is not there: knows its address and agrees to everything. */
 u32 pretend_read(const volatile void *p) { size_t o = (size_t)((const u8 *)p - (u8 *)bar); u32 v = *(const volatile u32 *)p; static const u8 fuse[] = { 0, 0, 0, 0, 0x38, 0x08, 2, 0, 0, 0xaa, 0xbb, 1, 0x35, 0x9d, 1, 1 }; if (o == 0x30) { u32 a = v >> 16 & 0x7ff; return (v & ~0xffu) | 1u << 29 | (a < sizeof fuse ? fuse[a] : 0xff); }
     /* what it can do: one stream each way */ if (o == 0x8164) return v | 1; if (o == 0x8150) return 3 | 4 << 8 | 1 << 16; if (o == 0x8154) return 1; if (o == 0x815c) return 1 << 8 | 1 << 16;
     /* pages: all free */ if (o == 0x8a9c) { u32 m = *(u32 *)((u8 *)bar + 0x8a94) & 0x1fff; return m | m << 16; }
     return v; }
+#ifdef TESTAP
+void ap_hear(u8 *f, unsigned n, bool enc, int ch); void ap_time(void);
+/* The card says which packets are gone: into the ring it has for that. */
+static void pretend_done(u16 seq, int qsel) { u8 *r = bar; u32 ring = *(u32 *)(r + 0x1108), num = *(u16 *)(r + 0x1022); u16 *ix = (u16 *)(r + 0x1054); if (ring < IOVA || !num) return; u32 hw = ix[1] % num; struct { u16 size, tag; u32 at; } __attribute__((packed)) *bd = (void *)(arena + (ring - IOVA) + hw * 8); u32 *d = (u32 *)(arena + (bd->at - IOVA)); memset(d, 0, 24); d[0] = 24 | 3u << 14; d[1] = 4 | 10u << 24; d[5] = (u32)seq << 16 | (u32)qsel << 8; ix[1] = (u16)((hw + 1) % num); *(u32 *)(r + 0x10b4) |= 1; }
+static void pretend_sent(size_t o, u16 from, u16 upto) {
+    int c = (int)(o - 0x1058) / 4; if (o == 0x1078) c = 8; if (c > 8 || c < 0) return; u32 ring = *(u32 *)((u8 *)bar + 0x1110 + c * 8), num = *(u16 *)((u8 *)bar + 0x1024 + c * 2); if (ring < IOVA || !num) return; static u8 f[2400];
+    for (u32 i = from % num; i != upto % num; i = (i + 1) % num) { struct { u16 len, opt; u32 at; } __attribute__((packed)) *bd = (void *)(arena + (ring - IOVA) + i * 8), *a; u32 *wd = (u32 *)(arena + (bd->at - IOVA)); int body = bd->len >= 24 + 24 + 8 + 8 ? 48 : 24; u16 seq = *(u16 *)((u8 *)wd + body) & 0x7fff; a = (void *)((u8 *)wd + body + 8); if (a->at < IOVA || a->len > sizeof f) { fprintf(stderr, "AP: a packet with a wrong address\n"); abort(); } memcpy(f, arena + (a->at - IOVA), a->len); bool enc = body == 48 && wd[6 + 2] & 1 << 8; int q = (int)(wd[2] >> 17 & 63); pretend_done(seq, q); ap_hear(f, a->len, enc, c); }
+}
+#endif
 /* Rings to the card: everything handed over has been taken at once. */
-void pretend_write16(u16 v, volatile void *p) { size_t o = (size_t)((u8 *)p - (u8 *)bar); if ((o >= 0x1058 && o <= 0x1080) || o == 0x137c || o == 0x1380) ((volatile u16 *)p)[1] = v; }
+void pretend_write16(u16 v, volatile void *p) { size_t o = (size_t)((u8 *)p - (u8 *)bar); if ((o >= 0x1058 && o <= 0x1080) || o == 0x137c || o == 0x1380) {
+#ifdef TESTAP
+    u16 was = ((volatile u16 *)p)[1]; ((volatile u16 *)p)[1] = v; if (o >= 0x1058 && o <= 0x1078) pretend_sent(o, was, v);
+#else
+    ((volatile u16 *)p)[1] = v;
+#endif
+} }
 /* A packet arrives: a header of the card (long form), then the frame. */
-static void pretend_rx(const u8 *f, u32 n, int type, u32 w3) {
+void pretend_rx(const u8 *f, u32 n, int type, u32 w3);
+void pretend_rx(const u8 *f, u32 n, int type, u32 w3) {
     u8 *r = bar; u32 ring = *(u32 *)(r + 0x1100), num = *(u16 *)(r + 0x1020); u16 *ix = (u16 *)(r + 0x1050); if (ring < IOVA || ring >= IOVA + ARENA || !num) return; u32 hw = ix[1] % num; if ((hw + 1) % num == ix[0]) return;
     struct { u16 size, tag; u32 at; } __attribute__((packed)) *bd = (void *)(arena + (ring - IOVA) + hw * 8); if (bd->at < IOVA || bd->at >= IOVA + ARENA || bd->size < n + 36) return; u32 *d = (u32 *)(arena + (bd->at - IOVA)); memset(d, 0, 36); d[0] = (n + 36) | 3u << 14; d[1] = n | (u32)type << 24 | 1u << 31; static u32 burst; d[2] = 4u << 16 | (++burst & 7) << 4; d[4] = w3; memcpy(d + 9, f, n); ix[1] = (u16)((hw + 1) % num); *(u32 *)(r + 0x10b4) |= 1;
 }
 /* Three networks nobody has, then rubbish: what the air brings must never break us. */
 int pretend_bad; static void pretend_air(void) {
     static u64 next; static u32 k; if (now_us() < next) return; next = now_us() + 3000; u8 f[600] = { 0x80 }; memset(f + 4, 255, 6); u32 w = k++ % (pretend_bad ? 40 : 3); static const char *nm[3] = { "Deneme WPA2", "Deneme WPA3", "Deneme acik" }; static const u8 rsn[3][22] = { { 48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 2, 0, 0 }, { 48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 8, 0xc0, 0 } };
-    if (w < 3) { u32 n = 36; f[10] = f[16] = 2; f[15] = f[21] = (u8)(w + 1); f[32] = 100; f[34] = w < 2 ? 0x11 : 1; f[n++] = 0; f[n++] = 11; memcpy(f + n, nm[w], 11); n += 11; f[n++] = 3; f[n++] = 1; f[n++] = (u8)(w * 5 + 1); if (w < 2) { memcpy(f + n, rsn[w], 22); n += 22; } pretend_rx(f, n + 4, 0, 0); return; }
+    if (w < 3 && hw0 && hw0->conf.chandef.chan && hw0->conf.chandef.chan->band != NL80211_BAND_2GHZ) return;
+    if (w < 3) { u32 n = 36; f[10] = f[16] = 2; f[15] = f[21] = (u8)(w + 1); f[32] = 100; f[34] = w < 2 ? 0x11 : 1; f[n++] = 0; f[n++] = 11; memcpy(f + n, nm[w], 11); n += 11; f[n++] = 3; f[n++] = 1; f[n++] = (u8)(w * 5 + 1); memcpy(f + n, "\1\x8\x82\x84\x8b\x96\x0c\x12\x18\x24\x32\4\x30\x48\x60\x6c\5\4\0\2\0\0\xdd\7\0\x50\xf2\2\0\1\0", 31); n += 31; if (w < 2) { memcpy(f + n, rsn[w], 22); if (!w && getenv("AP_PLAY") && !strcmp(getenv("AP_PLAY"), "psk256")) f[n + 19] = 6; n += 22; } pretend_rx(f, n + 4, 0, 0); return; }
     u8 g[900]; get_random_bytes(g, sizeof g); u32 n = (g[0] | g[1] << 8) % 560; if (w & 1) { memcpy(g + 2, f, 10); g[2] = w & 2 ? 0x80 : 0x50; } pretend_rx(g + 2, n, w % 5 ? 0 : g[899] % 12, w % 7 ? 0 : g[898] << 8);
 }
 void pci_set_master(struct pci_dev *d) { u16 c; pci_read_config_word(d, 4, &c); pci_write_config_word(d, 4, c | 6); }
@@ -56,9 +73,18 @@ static bool put(const char *path, const char *t) { int f = open(path, O_WRONLY);
 static u32 hex(const char *d, const char *n) { char p[128], b[32] = ""; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/%s", d, n); int f = open(p, O_RDONLY); if (f < 0) return 0; ssize_t r = read(f, b, sizeof b - 1); close(f); return r > 0 ? (u32)strtoul(b, NULL, 16) : 0; }
 static void base(const char *link, char *o, size_t n) { char b[256]; ssize_t r = readlink(link, b, sizeof b - 1); *o = 0; if (r > 0) { b[r] = 0; char *s = strrchr(b, '/'); snprintf(o, n, "%s", s ? s + 1 : b); } }
 static int fail(const char *w) { fprintf(stderr, "%s: %s\n", w, strerror(errno)); return -1; }
+/* On our own kernel the card, its registers and the memory it may reach come from one place. */
+static int own_open(void) {
+    if (pretend) { arena = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); return arena == MAP_FAILED ? fail("memory") : 0; } struct { u32 id, sub, rev, pad; u64 blen, mem, mlen; } i; if (ioctl(own, 0x5701, &i)) return fail("/dev/krox-card"); if (!i.id) { fprintf(stderr, "No Wi-Fi card we know in this computer.\n"); return -1; }
+    bar_len = i.blen; bar = mmap(NULL, bar_len, PROT_READ | PROT_WRITE, MAP_SHARED, own, 0); if (bar == MAP_FAILED) return fail("registers"); arena_len = (u32)min(i.mlen, (u64)ARENA); units = arena_len / UNIT; IOVA = i.mem; arena = mmap(NULL, arena_len, PROT_READ | PROT_WRITE, MAP_SHARED, own, 1l << 30); if (arena == MAP_FAILED) return fail("memory for the card");
+    card.vendor = (u16)i.id; card.device = (u16)(i.id >> 16); card.subsystem_vendor = (u16)i.sub; card.subsystem_device = (u16)(i.sub >> 16); card.revision = (u8)i.rev; card.irq = 1; snprintf(addr, sizeof addr, "krox"); printf("card: %04x:%04x (board %04x:%04x, revision %02x), registers %zu KB\n", card.vendor, card.device, card.subsystem_vendor, card.subsystem_device, card.revision, bar_len / 1024); pci_set_master(&card); return 0;
+}
+int host_net(bool up, const u8 *mac) { return own < 0 ? -1 : ioctl(own, up ? 0x5705 : 0x5706, mac); } void host_in(u8 *p, unsigned n) { if (own >= 0 && write(own, p, n) < 0) {} } int host_out(u8 *p, unsigned n) { return own < 0 ? -1 : (int)read(own, p, n); } int host_ear = -1; u64 host_rest = 2000;
 int host_open(const char *which) {
+    own = open("/dev/krox-card", O_RDWR | O_CLOEXEC); if (own < 0 && errno != ENOENT) return fail("/dev/krox-card"); if (own >= 0) { card.bus = &bus0; if (own_open()) return -1; if (!pretend) return 0; }
+    if (own < 0) {
     arena = mmap(NULL, ARENA, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0); if (arena == MAP_FAILED) return fail("memory");
-    card.bus = &bus0; const struct pci_device_id *id = the_driver->id_table;
+    } card.bus = &bus0; const struct pci_device_id *id = the_driver->id_table;
 #ifdef TEST_ID /* another Realtek card, only to practise taking and giving back */
     static const struct pci_device_id other[2] = { { .vendor = 0x10ec, .device = TEST_ID } }; id = other;
 #endif
@@ -80,5 +106,9 @@ int host_open(const char *which) {
     card.irq = 1; printf("taken: registers %zu KB, %s\n", bar_len / 1024, irq >= 0 ? "MSI" : "polling"); return 0;
 }
 /* gives the card back to the driver it had */
-void host_close(void) { if (pretend || !addr[0]) return; if (bar && bar != MAP_FAILED) munmap(bar, bar_len); if (irq >= 0) close(irq); if (dev >= 0) close(dev); if (grp >= 0) close(grp); if (box >= 0) close(box); char p[160]; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver/unbind", addr); put(p, addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver_override", addr); put(p, "\n"); put("/sys/bus/pci/drivers_probe", addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver", addr); char n[64]; base(p, n, sizeof n); printf("card given back to: %s\n", n[0] ? n : "nobody (restart the computer)"); addr[0] = 0; }
-void host_wait(u64 us) { if (pretend) pretend_air(); if (irq < 0) { usleep((useconds_t)min(us, 500ull)); return; } struct pollfd p = { irq, POLLIN, 0 }; if (poll(&p, 1, (int)(us + 999) / 1000) > 0) { u64 v; if (read(irq, &v, 8) < 0) {} } }
+void host_close(void) { if (own >= 0) { close(own); own = -1; addr[0] = 0; return; } if (pretend || !addr[0]) return; if (bar && bar != MAP_FAILED) munmap(bar, bar_len); if (irq >= 0) close(irq); if (dev >= 0) close(dev); if (grp >= 0) close(grp); if (box >= 0) close(box); char p[160]; snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver/unbind", addr); put(p, addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver_override", addr); put(p, "\n"); put("/sys/bus/pci/drivers_probe", addr); snprintf(p, sizeof p, "/sys/bus/pci/devices/%s/driver", addr); char n[64]; base(p, n, sizeof n); printf("card given back to: %s\n", n[0] ? n : "nobody (restart the computer)"); addr[0] = 0; }
+void host_wait(u64 us) { if (pretend) pretend_air();
+#ifdef TESTAP
+    if (pretend) { void ap_storm(void); ap_time(); ap_storm(); }
+#endif
+     if (own >= 0) { struct pollfd p[2] = { { own, POLLIN, 0 }, { host_ear, POLLIN, 0 } }; if (poll(p, host_ear < 0 ? 1 : 2, (int)(min(us, pretend ? 2000ull : us) + 999) / 1000) > 0 && p[0].revents) { u32 n; if (ioctl(own, 0x5704, &n)) {} } return; } if (irq < 0) { usleep((useconds_t)min(us, 500ull)); return; } struct pollfd p = { irq, POLLIN, 0 }; if (poll(&p, 1, (int)(us + 999) / 1000) > 0) { u64 v; if (read(irq, &v, 8) < 0) {} } }

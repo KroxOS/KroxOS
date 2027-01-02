@@ -66,7 +66,7 @@ static void on_mute(GtkToggleButton *b, gpointer u) { (void)u; if (!quiet) RUN(N
 static void scan(gboolean fresh);
 static void joined(gboolean ok, const char *o, gpointer u) {
     if (ok) { char *t = g_strdup_printf(T("Connected to %s"), (char *)u); gtk_label_set_text(GTK_LABEL(wifi_note), t); g_free(t); }
-    else { gtk_label_set_text(GTK_LABEL(wifi_note), "Not connected"); krox_say(GTK_WINDOW(win), "Could not connect", strstr(o, "ecrets") || strstr(o, "property is invalid") ? "The password is wrong. Check capital letters and the TR/US layout on the bar." : "The network did not answer. Move closer or try again.", "OK", NULL); RUN(NULL, NULL, "nmcli", "connection", "delete", "id", (char *)u); }
+    else { gtk_label_set_text(GTK_LABEL(wifi_note), "Not connected"); char *why = NULL; if (g_str_has_prefix(o, "krox:") && !strstr(o, "password is wrong")) { why = g_strdup(o + 5); g_strchomp(why); } krox_say(GTK_WINDOW(win), "Could not connect", why && *why ? T(why) : strstr(o, "password is wrong") || strstr(o, "ecrets") || strstr(o, "property is invalid") ? "The password is wrong. Check capital letters and the TR/US layout on the bar." : "The network did not answer. Move closer or try again.", "OK", NULL); g_free(why); RUN(NULL, NULL, "nmcli", "connection", "delete", "id", (char *)u); }
     g_free(u); scan(FALSE);
 }
 static void join(GtkWidget *b, gpointer u) {

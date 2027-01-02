@@ -69,6 +69,11 @@ static u8 *u_slot(void) { return uflying >= US ? NULL : txbuf + un % US * BUF + 
 static bool u_mine(void) { return false; } static bool on_usb;
 void net_usb_in(u8 *p, u32 n) { if (on_usb && n >= 14 && n <= 1514) eth_in(p, n); } void net_usb_sent(void) { if (uflying) uflying--; }
 
+/* ---- Wi-Fi: the card is driven by a program (card.c), which takes what we send and gives what comes ---- */
+enum { AS = 64 }; static u32 a_in, a_out; static u16 a_len[AS]; static bool on_air; void card_tx(void);
+static u8 *a_slot(void) { return a_in - a_out >= AS ? NULL : txbuf + a_in % AS * BUF; } static void a_go(u32 len) { a_len[a_in % AS] = (u16)len; a_in++; dirty = true; } static void a_tell(void) { card_tx(); } static void a_poll(void) {}
+bool net_air_has(void); bool net_air_has(void) { return on_air && a_in != a_out; } i64 net_air_out(u8 *p, size_t n); i64 net_air_out(u8 *p, size_t n) { if (!net_air_has()) return 0; u32 l = a_len[a_out % AS]; if (l > n) { a_out++; return 0; } memcpy(p, txbuf + a_out % AS * BUF, l); a_out++; return l; }
+
 /* ---- finding them ---- */
 static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
 static void pw(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); }
@@ -245,7 +250,12 @@ static void eth_in(u8 *f, u32 n) {
 }
 static void work(void) { rx_poll(); if (!lempty(&tcbs)) tcp_acks(); flush(); }
 /* A device came. It takes over when there is no card, or when the card has no address (no cable). */
-bool net_usb_up(const u8 *m) { if (have && net_ip) return false; memcpy(mac, m, 6); un = uflying = 0; on_usb = have = true; irq = -1; tx_slot = u_slot; tx_go = u_go; tx_tell = usb_net_go; rx_poll = usb_events; irq_mine = u_mine; memset(arps, 0, sizeof arps); net_ip = mask = gate = 0; dst_ = dtry = 0; dnext = now_ns() + 200000000; net_at = dnext; timer_soon(net_at); return true; }
+bool net_usb_up(const u8 *m) { if ((have && net_ip) || on_air) return false; memcpy(mac, m, 6); un = uflying = 0; on_usb = have = true; irq = -1; tx_slot = u_slot; tx_go = u_go; tx_tell = usb_net_go; rx_poll = usb_events; irq_mine = u_mine; memset(arps, 0, sizeof arps); net_ip = mask = gate = 0; dst_ = dtry = 0; dnext = now_ns() + 200000000; net_at = dnext; timer_soon(net_at); return true; }
+static void newly(void) { memset(arps, 0, sizeof arps); net_ip = mask = gate = 0; dst_ = dtry = 0; dnext = now_ns() + 100000000; net_at = dnext; timer_soon(net_at); }
+static struct { u8 *(*slot)(void); void (*go)(u32), (*tell)(void), (*poll)(void); bool (*mine)(void); int irq; u8 mac[6]; bool have; } wire;      /* a cable card that was there first comes back after us */
+bool net_air_up(const u8 *m); bool net_air_up(const u8 *m) { if (have && net_ip) return false; if (on_air) return true; wire.slot = tx_slot; wire.go = tx_go; wire.tell = tx_tell; wire.poll = rx_poll; wire.mine = irq_mine; wire.irq = irq; memcpy(wire.mac, mac, 6); wire.have = have && !on_usb; memcpy(mac, m, 6); a_in = a_out = 0; on_usb = false; on_air = have = true; irq = -1; tx_slot = a_slot; tx_go = a_go; tx_tell = a_tell; rx_poll = a_poll; irq_mine = u_mine; newly(); return true; }
+void net_air_down(void); void net_air_down(void) { if (!on_air) return; on_air = have = false; net_ip = mask = gate = 0; dnext = 0; EACH(i, &tcbs) tcp_end(OF(i, Tcb, l), ECONNRESET); if (wire.have) { tx_slot = wire.slot; tx_go = wire.go; tx_tell = wire.tell; rx_poll = wire.poll; irq_mine = wire.mine; irq = wire.irq; memcpy(mac, wire.mac, 6); have = true; newly(); } }
+void net_air_in(u8 *p, u32 n); void net_air_in(u8 *p, u32 n) { if (!on_air) return; eth_in(p, n); work(); }
 void net_usb_down(void) { if (!on_usb) return; on_usb = have = false; net_ip = mask = gate = 0; dnext = 0; EACH(i, &tcbs) tcp_end(OF(i, Tcb, l), ECONNRESET); }
 void net_usb_work(void) { if (on_usb) work(); }
 void net_irq(int n) { if (have && n == irq && irq_mine()) work(); }

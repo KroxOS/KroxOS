@@ -20,7 +20,7 @@ static void irqs(void) { struct pci_dev *d = &card; if (d->hard && d->hard(d->ir
 void loop_once(u64 until) {
     irqs(); u64 n = now_us(), next = until; struct delayed_work *w, *x; list_for_each_entry_safe(w, x, &timers, t) { if (w->at <= n) { w->timed = false; list_del_init(&w->t); schedule_work(&w->work); } else next = min(next, w->at); }
     if (!locked && !list_empty(&works)) { struct work_struct *k = list_first_entry(&works, struct work_struct, l); cancel_work_sync(k); k->func(k); return; }
-    if (next > n) host_wait(min(next - n, 2000ull));
+    if (next > n) host_wait(min(next - n, host_rest));
 }
 unsigned long wait_for_completion_timeout(struct completion *c, unsigned long ms) { u64 e = now_us() + (u64)ms * 1000; while (!c->done && now_us() < e) loop_once(e); if (!c->done) return 0; c->done--; return max(1ul, (unsigned long)(now_us() < e ? (e - now_us()) / 1000 : 0)); }
 void say_dev(const char *lv, const char *f, ...) { va_list a; va_start(a, f); fprintf(stderr, "[%7.3f] card %s: ", (double)now_us() / 1e6 - 1, lv); vfprintf(stderr, f, a); va_end(a); size_t n = strlen(f); if (!n || f[n - 1] != '\n') fputc('\n', stderr); }
