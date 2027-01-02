@@ -186,7 +186,7 @@ void img_fetch(u64 no, u64 lo, u64 hi) {
 /* The frame of a page. When it is not here, the disc is waited for on the spot. */
 u64 img_page(u64 no, u64 lo, u64 hi) {
     if (ram) return ram_page(no);
-    for (u64 e = now_ns() + 30 * SEC; !img_has(no); rest()) { if (!*at_(no)) ask(no, lo, hi); reap(); if (now_ns() > e) panic("The KroxOS disc stopped answering (page %lu). Is it still there?", no); }
+    for (u64 e = now_ns() + 30 * SEC; !img_has(no); rest()) { if (!*at_(no)) ask(no, lo, hi); reap(); if (now_ns() > e) { extern void usb_stuck(void); usb_stuck(); panic("The KroxOS disc stopped answering (page %lu). Is it still there?", no); } }
     return (u64)*at_(no) * PG;
 }
 /* Drops up to n pages that no program has mapped. */
