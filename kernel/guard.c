@@ -53,11 +53,13 @@ static u64 bits(u64 v) { return v < (u64)_etext ? 1 : v < (u64)_erodata ? 1 | PT
 void guard_map(void) {
     u64 lo = (u64)_text, hi = UP((u64)_end, PG); u64 *t2 = P2V(pallocz());                                   /* the place where the kernel runs: only it, page by page */
     for (u64 v = lo; v < hi; v += PG) { u64 i = v >> 21 & 511; if (!t2[i]) t2[i] = pallocz() | 3; ((u64 *)P2V(t2[i] & 0xffffffffff000ul))[v >> 12 & 511] = (v - KBASE) | bits(v); }
+    /* everybody runs from the new tables before anything in the old ones, which the kernel ran from until now, says that it must not run */
+    pdptk[510] = V2P(t2) | 3; pdptk[511] = 0; u64 x; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(x) : : "memory"); shoot(NULL);
     /* all RAM, as the kernel sees it: never run; and the kernel's code not to be written there either */
     for (int i = 256; i < 511; i++) if (pml4[i] & 1) { u64 *c = P2V(pml4[i] & 0xffffffffff000ul); for (int j = 0; j < 512; j++) if (c[j] & 1) { u64 *e = P2V(c[j] & 0xffffffffff000ul); for (int k = 0; k < 512; k++) if (e[k] & 1) {
         u64 v = PHYS + ((u64)(i - 256) << 39 | (u64)j << 30 | (u64)k << 21), p = v - PHYS; if (p + (2ul << 20) <= lo - KBASE || p >= hi - KBASE) { e[k] |= PTE_NX; continue; }
-        u64 n = palloc(), *t = P2V(n); for (u64 q = 0; q < 512; q++) { u64 x = p + q * PG, kv = x + KBASE; t[q] = x | (kv >= lo && kv < hi ? bits(kv) | PTE_NX : 3 | PTE_NX); } e[k] = n | 3; } } }
-    pdptk[510] = V2P(t2) | 3; pdptk[511] = 0; u64 x; __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(x) : : "memory"); shoot(NULL);
+        u64 n = palloc(), *t = P2V(n); for (u64 q = 0; q < 512; q++) { u64 y = p + q * PG, kv = y + KBASE; t[q] = y | (kv >= lo && kv < hi ? bits(kv) | PTE_NX : 3 | PTE_NX); } e[k] = n | 3; } } }
+    __asm__ volatile("mov %%cr3,%0; mov %0,%%cr3" : "=r"(x) : : "memory"); shoot(NULL);
 }
 /* "guardtest=N" at the start breaks one rule on purpose; the only right answer is a stop (tests/guard.sh). */
 __attribute__((noinline)) static void overrun(volatile u8 *p, int n) { for (int i = 0; i < n; i++) p[i] = 0x41; }
