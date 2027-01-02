@@ -63,15 +63,16 @@ void pput(u64 p) { p = DOWN(p, PG); u64 i = p / PG; if (i >= nframes || refs[i] 
 /* What GRUB loaded and is no longer needed. */
 void pmm_give(u64 p, u64 len) { for (u64 i = p / PG; i < UP(p + len, PG) / PG; i++) if (i < nframes && refs[i] == FIXED) { refs[i] = 0; give(i * PG); mem_free++; } }
 /* n frames in a row, for large blocks: from a range that was never used, else by searching the table. */
-u64 pcontig(u32 n) {
+static u64 row(u32 n) {
     for (int i = 0; i < nrg; i++) if (rg[i].e - rg[i].a >= n * PG) { u64 p = rg[i].a; rg[i].a += n * PG; for (u32 k = 0; k < n; k++) refs[p / PG + k] = 1; mem_free -= n; return p; }
     for (int i = 0; i < nrg; i++) for (; rg[i].a < rg[i].e; rg[i].a += PG) give(rg[i].a);      /* the rests are small: from now on all are on the list */
     static u64 from = 256; for (int pass = 0; pass < 3; pass++) {
         if (pass == 2) img_drop(~0ul);
         u32 run = 0; for (u64 i = pass ? 256 : from; i < nframes; i++) { run = refs[i] ? 0 : run + 1; if (run < n) continue;
             u64 a = i + 1 - n; from = i + 1; for (u64 k = a; k <= i; k++) { unlist(k * PG); refs[k] = 1; } mem_free -= n; return a * PG; } }
-    panic("Out of memory in a row (%u pages)", n);
+    return 0;
 }
+u64 pcontig(u32 n) { u64 p = row(n); if (!p) panic("Out of memory in a row (%u pages)", n); return p; }
 
 /* ---- who a frame counts for ---- */
 bool mm_owners(void) { if (own) return true; u32 n = (u32)(UP(nframes, PG) / PG); if (mem_free < n + 8192 && !mem_want(n + 8192)) return false; own = P2V(pcontig(n)); memset(own, 0, nframes); return true; }
@@ -90,6 +91,11 @@ void *kmalloc(size_t n) {
         void **b = bins[i]; bins[i] = *b; return b;
     }
     u32 pg = (u32)(UP(n + 16, PG) / PG); Slab *s; if (pg < NEL(runs) && runs[pg]) { s = runs[pg]; runs[pg] = *(void **)s; nruns[pg]--; } else s = P2V(pg == 1 ? palloc() : pcontig(pg)); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
+}
+/* For sizes a program decides about: NULL when there is no room, and enough is left for everybody else. */
+void *kmalloc_try(size_t n) {
+    if (n <= 4080) return kmalloc(n); if (n > 1ul << 32) return NULL; u32 pg = (u32)(UP(n + 16, PG) / PG); if (pg < NEL(runs) && runs[pg]) return kmalloc(n);
+    if (mem_free < pg + 6144ul && !mem_want(pg + 6144ul)) return NULL; u64 p = pg == 1 ? palloc() : row(pg); if (!p) return NULL; Slab *s = P2V(p); *s = (Slab){ 0, 0x4b524f58, pg, 0 }; return (u8 *)s + 16;
 }
 size_t ksize(void *p) { Slab *s = (Slab *)DOWN((u64)p, PG); return s->size ? s->size : s->pages * PG - 16; }
 void kfree(void *p) {
@@ -116,9 +122,17 @@ Mm *mm_new(void) { Mm *m = kzalloc(sizeof *m); m->ref = 1; m->cr3 = pallocz(); u
 static int find(Mm *m, u64 a) { int lo = 0, hi = m->nv; while (lo < hi) { int k = (lo + hi) / 2; if (m->v[k].e <= a) lo = k + 1; else hi = k; } return lo; } /* first that ends after a */
 Vma *vma_at(Mm *m, u64 a) { int i = find(m, a); return i < m->nv && m->v[i].a <= a ? &m->v[i] : NULL; }
 static void insert(Mm *m, int i, Vma v) { if (m->nv == m->cap) { m->cap = m->cap ? m->cap * 2 : 16; Vma *n = kmalloc((size_t)m->cap * sizeof *n); if (m->v) memcpy(n, m->v, (size_t)m->nv * sizeof *n); kfree(m->v); m->v = n; } memmove(m->v + i + 1, m->v + i, (size_t)(m->nv - i) * sizeof v); m->v[i] = v; m->nv++; }
+/* Room for three more ranges, which is the most that one call makes. */
+enum { RANGES = 65530 };
+static bool roomy(Mm *m, int most) { if (m->nv > most) return false; if (m->nv + 3 < m->cap) return true; int c = MAX(16, m->cap * 2); Vma *n = kmalloc_try((size_t)c * sizeof *n); if (!n) return false; if (m->v) memcpy(n, m->v, (size_t)m->nv * sizeof *n); kfree(m->v); m->v = n; m->cap = c; return true; }
 static void removev(Mm *m, int i) { if (m->v[i].n) node_put(m->v[i].n); memmove(m->v + i, m->v + i + 1, (size_t)(m->nv - i - 1) * sizeof(Vma)); m->nv--; }
 static void split(Mm *m, u64 a) { int i = find(m, a); if (i >= m->nv || m->v[i].a >= a) return; Vma r = m->v[i]; m->v[i].e = a; r.off += a - r.a; if (r.phys) r.phys += a - r.a; r.a = a; if (r.n) node_get(r.n); insert(m, i + 1, r); }
 
+/* The entry of an address; NULL where there is no table, and then the first address after the hole. A program may hold ranges far larger than any memory. */
+static u64 *look(Mm *m, u64 a, u64 *next) { u64 *t = P2V(m->cr3); for (int s = 39; s > 12; s -= 9) { u64 x = t[a >> s & 511]; if (!(x & 1)) { *next = DOWN(a + (1ul << s), 1ul << s); return NULL; } t = P2V(ADDR(x)); } return &t[a >> 12 & 511]; }
+/* The next page in a..e that is there; e when there is none. */
+u64 mm_next(Mm *m, u64 a, u64 e) { while (a < e) { u64 n; u64 *p = look(m, a, &n); if (!p) { a = n; continue; } if (*p & 1) return a; a += PG; } return e; }
+Vma *vma_next(Mm *m, u64 a) { int i = find(m, a); return i < m->nv ? &m->v[i] : NULL; }
 /* Walks the present entries of a range; skips whole empty tables. */
 /* Frames are given back only after every processor has forgotten where they were: until then a program there may still write to them. */
 static u64 bag[512]; static int nb; static void empty(Mm *m) { shoot(m); for (int i = 0; i < nb; i++) pput(bag[i]); nb = 0; }
@@ -135,18 +149,19 @@ static void clear(Mm *m, u64 a, u64 e, bool spread) {
     }
     if (many && m->cr3 == active) reload(); empty(m);
 }
+void mm_zap(Mm *m, u64 a, u64 e) { clear(m, a, e, false); }      /* the range stays, its pages are as new again */
 i64 mm_unmap(Mm *m, u64 a, u64 len) {
     if (a & (PG - 1) || !len || a >= USER_END || len > USER_END - a) return -EINVAL;
-    u64 e = a + UP(len, PG); split(m, a); split(m, e); int i = find(m, a); while (i < m->nv && m->v[i].a < e) removev(m, i);
+    u64 e = a + UP(len, PG); { Vma *v = vma_at(m, a); if (!roomy(m, 1 << 30) || (m->nv > RANGES + 64 && v && v->a < a && v->e > e)) return -ENOMEM; } split(m, a); split(m, e); int i = find(m, a), j = i; for (; j < m->nv && m->v[j].a < e; j++) if (m->v[j].n) node_put(m->v[j].n); memmove(m->v + i, m->v + j, (size_t)(m->nv - j) * sizeof(Vma)); m->nv -= j - i;      /* all at once: there may be thousands */
     clear(m, a, e, false); return 0;
 }
 static bool joins(const Vma *a, const Vma *b) { return a->e == b->a && a->prot == b->prot && a->flags == b->flags && a->n == b->n && !a->phys && !b->phys && (!a->n || a->off + (a->e - a->a) == b->off); }
 i64 mm_map(Mm *m, u64 a, u64 len, u32 prot, u32 fl, Node *n, u64 off, u64 phys) {
-    len = UP(len, PG); if (!len || off & (PG - 1)) return -EINVAL;
-    if (len > USER_END) return -ENOMEM;
+    if (len > USER_END) return -ENOMEM; len = UP(len, PG); if (!len || off & (PG - 1)) return -EINVAL;
+    if (!roomy(m, RANGES)) return -ENOMEM;
     if (fl & (MAP_FIXED | MAP_FIXED_NOREPLACE)) {
         if (a & (PG - 1) || a > USER_END - len) return -EINVAL; if (a < 0x10000) return -EPERM;      /* nobody lies where a forgotten pointer leads */
-        if (fl & MAP_FIXED_NOREPLACE) { int i = find(m, a); if (i < m->nv && m->v[i].a < a + len) return -EEXIST; } else mm_unmap(m, a, len);
+        if (fl & MAP_FIXED_NOREPLACE) { int i = find(m, a); if (i < m->nv && m->v[i].a < a + len) return -EEXIST; } else { i64 q = mm_unmap(m, a, len); if (q) return q; }
     } else {
         a = UP(a, PG); bool ok = false;
         if (a && a >= 0x10000 && a <= USER_END - len) { int i = find(m, a); ok = i == m->nv || m->v[i].a >= a + len; }
@@ -155,7 +170,7 @@ i64 mm_map(Mm *m, u64 a, u64 len, u32 prot, u32 fl, Node *n, u64 off, u64 phys) 
             for (;;) { u64 low = i > 0 ? m->v[i - 1].e : 0x10000; if (top >= low && top - low >= len) { a = top - len; break; } if (--i < 0) return -ENOMEM; top = m->v[i].a; }
         }
     }
-    Vma v = { a, a + len, prot, fl & (MAP_SHARED | MAP_GROWSDOWN), n, off, phys }; if (n) node_get(n);
+    Vma v = { a, a + len, prot, fl & (MAP_SHARED | MAP_GROWSDOWN | VM_RO), n, off, phys }; if (n) node_get(n);
     int i = find(m, a);
     if (i > 0 && joins(&m->v[i - 1], &v)) { m->v[i - 1].e = v.e; if (n) node_put(n); if (i < m->nv && joins(&m->v[i - 1], &m->v[i])) { m->v[i - 1].e = m->v[i].e; removev(m, i); } }
     else if (i < m->nv && joins(&v, &m->v[i])) { m->v[i].a = a; m->v[i].off = off; if (n) node_put(n); }
@@ -165,9 +180,11 @@ i64 mm_map(Mm *m, u64 a, u64 len, u32 prot, u32 fl, Node *n, u64 off, u64 phys) 
 i64 mm_protect(Mm *m, u64 a, u64 len, u32 prot) {
     if (a & (PG - 1)) return -EINVAL;
     if (!len) return 0;
-    u64 e = a + UP(len, PG); split(m, a); split(m, e); u64 at = a; for (int i = find(m, a); i < m->nv && m->v[i].a < e; i++) { if (m->v[i].a > at) return -ENOMEM; m->v[i].prot = prot & 7; at = m->v[i].e; }
+    if (a >= USER_END || len > USER_END - a || !roomy(m, RANGES)) return -ENOMEM;
+    u64 e = a + UP(len, PG), at = a; for (int i = find(m, a); i < m->nv && m->v[i].a < e; i++) { if (m->v[i].a > at) return -ENOMEM; if (prot & PROT_W && m->v[i].flags & VM_RO) return -EACCES;      /* the file was not opened for writing */ at = m->v[i].e; }
     if (at < e) return -ENOMEM;
-    for (u64 x = a; x < e;) { u64 *p = pte(m, x, false); if (!p) { x = DOWN(x + (1ul << 21), 1ul << 21); continue; }
+    split(m, a); split(m, e); for (int i = find(m, a); i < m->nv && m->v[i].a < e; i++) m->v[i].prot = prot & 7;
+    for (u64 x = a; x < e;) { u64 nx_; u64 *p = look(m, x, &nx_); if (!p) { x = nx_; continue; }
         if (*p & 1) { u64 v = *p & ~(PTE_NX | PTE_U); if (prot & 7) v |= PTE_U; if (!(prot & PROT_X)) v |= PTE_NX; if (!(prot & PROT_W) && v & PTE_W) v = (v & ~(u64)PTE_W); if (v != *p) { *p = v; if (m->cr3 == active) inv(x); } } x += PG; }
     shoot(m); int i = find(m, a > 0 ? a - 1 : 0); while (i + 1 < m->nv && m->v[i].a <= e) { if (joins(&m->v[i], &m->v[i + 1])) { m->v[i].e = m->v[i + 1].e; removev(m, i + 1); } else i++; }
     return 0;
@@ -234,7 +251,7 @@ Mm *mm_fork(Mm *o) {
         Vma *v = &o->v[i]; if (v->n) node_get(v->n);
         bool shared = v->flags & MAP_SHARED; if (v->n && (shared || !(v->prot & PROT_W))) { bool dirty = false; if (!shared) dirty = true; if (!dirty) continue; } /* shared file pages fault in again */
         for (u64 a = v->a; a < v->e;) {
-            u64 *p = pte(o, a, false); if (!p) { a = DOWN(a + (1ul << 21), 1ul << 21); continue; }
+            u64 nx_; u64 *p = look(o, a, &nx_); if (!p) { a = nx_; continue; }
             u64 end = MIN(v->e, DOWN(a + (1ul << 21), 1ul << 21)); u64 *q = NULL;
             for (; a < end; a += PG, p++) { if (!(*p & 1)) continue; if (!q) q = pte(m, a, true) - (a >> 12 & 511); if (!shared) *p &= ~(u64)PTE_W; if (!(*p & PTE_DEV)) pref(ADDR(*p)); q[a >> 12 & 511] = *p; m->rss++; }
         }
@@ -251,13 +268,15 @@ void mm_put(Mm *m) {
 }
 i64 mm_remap(Mm *m, u64 a, u64 olen, u64 nlen, u32 fl, u64 want) {
     if (a & (PG - 1) || !nlen) return -EINVAL;
+    if (olen > USER_END || nlen > USER_END) return -EINVAL; if (!roomy(m, RANGES)) return -ENOMEM;
     olen = UP(olen, PG); nlen = UP(nlen, PG); Vma *v = vma_at(m, a); if (!v) return -EFAULT;
-    if (olen && a + olen > v->e) return -EFAULT;
+    if (olen > v->e - a) return -EFAULT; if (v->phys && nlen > olen) return -EFAULT;      /* a device ends where it ends: behind it is the memory of others */
+    if (fl & 2 && (want & (PG - 1) || want > USER_END - nlen || (want < a + olen && a < want + nlen))) return -EINVAL;
     if (!(fl & 2)) { if (nlen <= olen) { if (nlen < olen) mm_unmap(m, a + nlen, olen - nlen); return (i64)a; }
         int i = find(m, a); if (a + olen == v->e && v->e <= USER_END - (nlen - olen) && (i + 1 == m->nv || m->v[i + 1].a >= a + nlen)) { v->e = a + nlen; return (i64)a; }
         if (!(fl & 1)) return -ENOMEM; }
     Vma o = *v; i64 n = mm_map(m, fl & 2 ? want : 0, nlen, o.prot, o.flags | (fl & 2 ? MAP_FIXED : 0), o.n, o.off + (a - o.a), o.phys ? o.phys + (a - o.a) : 0); if (n < 0) return n;
-    for (u64 x = 0; x < MIN(olen, nlen); x += PG) { u64 *p = pte(m, a + x, false); if (p && *p & 1) { u64 e = *p; *p = 0; *pte(m, (u64)n + x, true) = e; inv(a + x); } } /* pages move, bytes do not */
+    for (u64 x = a, z = a + MIN(olen, nlen); (x = mm_next(m, x, z)) < z; x += PG) { u64 *p = pte(m, x, false); u64 e = *p; *p = 0; *pte(m, (u64)n + (x - a), true) = e; inv(x); } /* pages move, bytes do not */
     if (olen) mm_unmap(m, a, olen);
     return n;
 }
