@@ -113,8 +113,8 @@ static i64 tty_ioctl(File *f, u32 c, u64 a) {
     Tty *t = f->priv; i32 v; Proc *p = cur->p; switch (c) {
     case 0x5401: return copy_out((void *)a, &t->t, 36); case 0x5402: case 0x5403: case 0x5404: { u32 l = t->t.l; if (copy_in(&t->t, (void *)a, 36)) return -EFAULT; if (c == 0x5404) { t->r = t->w = t->lines = t->el = 0; } if (l & 2 && !(t->t.l & 2) && t->lines) t->lines = 0; else if (!(l & 2) && t->t.l & 2) { t->lines = 0; for (u32 i = t->r; i != t->w; i = (i + 1) % sizeof t->in) t->lines += t->in[i] == '\n'; } return 0; }
     case 0x540b: t->r = t->w = t->lines = t->el = 0; return 0; case 0x5409: case 0x540a: case 0x5425: return 0;
-    case 0x540e: if (p->pid != p->sid) return -EPERM; if (p->tty == t) return 0; p->tty = t; t->sid = p->sid; t->pgrp = p->pgid; return 0; case 0x5422: p->tty = NULL; return 0;
-    case 0x540f: v = t->pgrp; return PUT(a, v); case 0x5410: if (GET(v, a)) return -EFAULT; t->pgrp = v; return 0; case 0x5429: v = t->sid; return PUT(a, v);
+    case 0x540e: if (p->pid != p->sid) return -EPERM; if (p->tty == t && t->sid == p->sid) return 0; if (p->tty && p->tty != t) return -EPERM; if (t->sid && t->sid != p->sid && !(a == 1 && PRIV(p))) return -EPERM; p->tty = t; t->sid = p->sid; t->pgrp = p->pgid; return 0; case 0x5422: if (p->tty == t && p->pid == p->sid && t->sid == p->sid) t->sid = t->pgrp = 0; p->tty = NULL; return 0;
+    case 0x540f: v = t->pgrp; return PUT(a, v); case 0x5410: { if (GET(v, a)) return -EFAULT; if (p->tty != t || t->sid != p->sid) return -ENOTTY; if (v <= 0) return -EINVAL; bool ours = false; EACH(i, &procs) { Proc *q = OF(i, Proc, all); ours |= q->pgid == v && q->sid == p->sid; } if (!ours) return -EPERM; t->pgrp = v; return 0; }      /* Ctrl+C goes there: only to a group of this session */ case 0x5429: v = t->sid; return PUT(a, v);
     case 0x5413: return copy_out((void *)a, t->ws, 8); case 0x5414: { u16 w[4]; if (GET(w, a)) return -EFAULT; if (memcmp(w, t->ws, 8)) { memcpy(t->ws, w, 8); if (t->pgrp) sig_group(t->pgrp, SIGWINCH); } return 0; }
     case 0x541b: v = 0; if (has(t)) v = (i32)((t->w - t->r + sizeof t->in) % sizeof t->in); return PUT(a, v); case 0x5411: v = t->pty ? (i32)((t->ow - t->or_) & (OB - 1)) : 0; return PUT(a, v); case 0x5424: v = 0; return PUT(a, v); case 0x5423: return 0; default: return t->pty ? -ENOTTY : vt_ioctl(f, c, a); }
 }
@@ -136,7 +136,7 @@ void tty_init(void) { tty0 = tty_new(); ttys = tty_new(); if (rows) { tty0->ws[0
 /* ---- simple devices ---- */
 u64 rnd(void);
 static i64 null_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return 0; } static i64 null_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)p; return (i64)n; }
-static i64 zero_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; static const u8 z[PG]; for (size_t d = 0; d < n; d += PG) if (copy_out((u8 *)u + d, z, MIN(n - d, PG))) return -EFAULT; return (i64)n; }
+static i64 zero_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; static const u8 z[PG]; for (size_t d = 0; d < n; d += PG) { if (copy_out((u8 *)u + d, z, MIN(n - d, PG))) return -EFAULT; if (!(d & 0xfffff)) breathe(); } return (i64)n; }
 static i64 full_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return -ENOSPC; }
 i64 rand_out(u64 u, size_t n); i64 rand_out(u64 u, size_t n) { u8 b[256]; size_t d = 0; while (d < n) { size_t k = MIN(n - d, sizeof b); rng_get(b, k); if (copy_out((u8 *)u + d, b, k)) return d ? (i64)d : -EFAULT; d += k; if (!(d & 0xffff)) breathe(); } memset(b, 0, sizeof b); __asm__ volatile("" : : "r"(b) : "memory"); return (i64)n; }
 static i64 rand_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; return rand_out((u64)u, MIN(n, 1ul << 25)); }
@@ -153,7 +153,7 @@ static i64 fb_ioctl(File *f, u32 c, u64 a) {
     if (c == 0x4604 || c == 0x4605 || c == 0x4606 || c == 0x4611) return 0;
     return -EINVAL;
 }
-static i64 fb_mmap(File *f, u64 *ph, u64 off, u64 len) { (void)f; if (off + len > UP((u64)fb.pitch * fb.h, PG)) return -EINVAL; *ph = fb.phys + off; return 0; }
+static i64 fb_mmap(File *f, u64 *ph, u64 off, u64 len) { (void)f; u64 max = UP((u64)fb.pitch * fb.h, PG); if (off > max || len > max - off) return -EINVAL; *ph = fb.phys + off; return 0; }
 static i64 fb_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; u64 max = (u64)fb.pitch * fb.h; if (*p >= max) return -ENOSPC; n = MIN(n, max - *p); if (copy_in((u8 *)P2V(fb.phys) + *p, u, n)) return -EFAULT; *p += n; return (i64)n; }
 static i64 fb_rd(File *f, void *u, size_t n, u64 *p) { (void)f; u64 max = (u64)fb.pitch * fb.h; if (*p >= max) return 0; n = MIN(n, max - *p); if (copy_out(u, (u8 *)P2V(fb.phys) + *p, n)) return -EFAULT; *p += n; return (i64)n; }
 static const Ops fb_ops = { .read = fb_rd, .write = fb_wr, .ioctl = fb_ioctl, .mmap = fb_mmap, .poll = always };
