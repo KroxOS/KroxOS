@@ -5,7 +5,7 @@ case " $* " in
     *TYPE,STATE,CONNECTION*)
         s=$(krox-wifi ask state 2>/dev/null); w=$?; n=$(printf '%s' "$s" | cut -f3-)
         if [ $w = 0 ]; then case "$s" in on*) echo "wifi:connected:$n" ;; *) echo "wifi:disconnected:"; up && echo "ethernet:connected:Cable" ;; esac
-        elif up; then echo "ethernet:connected:Cable"; else echo "ethernet:disconnected:"; fi ;;
+        else [ -f /run/krox/wifi.failed ] || ! grep -q "registers" /proc/krox-card 2>/dev/null || echo "wifi:waking:"; if up; then echo "ethernet:connected:Cable"; else echo "ethernet:disconnected:"; fi; fi ;;
     *" device wifi list "*) c=list; case " $* " in *" --rescan yes "*) c=scan ;; esac
         krox-wifi ask $c | while IFS="$(printf '\t')" read -r on sig sec known name; do [ "$on" = 1 ] && m='*' || m=; [ "$sec" = open ] && sec=; printf '%s:%s:%s:%s\n' "$m" "$sig" "$sec" "$(printf '%s' "$name" | sed 's/[\\:]/\\&/g')"; done ;;
     *" device wifi connect "*) r=$(printf '%s\n' "${6:-}" | krox-wifi ask join "$4"); [ $? = 0 ] && exit 0; printf 'krox:%s\n' "$(printf '%s' "$r" | cut -f2-)" >&2; exit 4 ;;
