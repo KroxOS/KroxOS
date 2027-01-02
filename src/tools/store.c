@@ -149,7 +149,14 @@ static bool move(const char *a, const char *b) {
     struct stat s, t; if (lstat(a, &s)) return true;      /* was done before */ if (!rename(a, b)) return true; if (errno == EXDEV && S_ISDIR(s.st_mode)) { char x[PATH_MAX + 8]; snprintf(x, sizeof x, "%s.krox~", b); if (lstat(x, &t) && !lstat(b, &t)) { /* stopped while the old one was going */ wipe(a); return true; } wipe(x); snprintf(cpa, sizeof cpa, "%s", a); snprintf(cpb, sizeof cpb, "%.4090s", x); if (nftw(a, cp1, 32, FTW_PHYS) || nftw(a, cp2, 32, FTW_PHYS | FTW_DEPTH) || rename(x, b)) return false; wipe(a); return true; }
     return false;
 }
-static bool names(const SaveRec *r) { /* everything but contents; can be done twice */
+/* The home folder of a fresh Krox has folders in it that a fresh Linux has not made yet: what lies in them brings them along. */
+static void parents(const char *p) {
+    char b[PATH_MAX]; snprintf(b, sizeof b, "%s", p); struct stat s; size_t from = strlen(full("/home/")); char *e = strrchr(b, '/'); if (!e || (size_t)(e - b) <= from) return; *e = 0; if (!lstat(b, &s) || errno != ENOENT) return;
+    parents(b); if (mkdir(b, 0755)) return; e = strrchr(b, '/'); *e = 0; if (!lstat(b, &s)) { *e = '/'; if (lchown(b, s.st_uid, s.st_gid)) {} }
+}
+static bool names1(const SaveRec *r);
+static bool names(const SaveRec *r) { if (names1(r)) return true; if (errno != ENOENT || !strchr("CMSR", r->op)) return false; parents(full(r->op == 'R' ? p2(r) : p1(r))); return names1(r); }
+static bool names1(const SaveRec *r) { /* everything but contents; can be done twice */
     const char *a = full(p1(r)); struct stat s; switch (r->op) {
     case 'C': { if (!lstat(a, &s) && !S_ISREG(s.st_mode)) wipe(a); int f = open(a, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600); if (f < 0) return false; close(f); looks_r(a, r); return true; }
     case 'M': if (mkdir(a, 0700) && errno != EEXIST) return false; looks_r(a, r); return true;
@@ -235,7 +242,7 @@ static int merge(const char *node, const char *disk, const char *h) {
     dev = open(node, O_RDONLY | O_CLOEXEC); if (dev < 0) return fail(node); char p[300]; snprintf(p, sizeof p, "%s/krox/store", disk); int f = open(p, O_RDWR | O_CLOEXEC); if (f < 0) return 3; if (pread(f, &hd, PG, 0) != PG || !head_ok(hd)) { errno = 0; close(f); return fail("the head of the store"); } posix_fadvise(dev, 0, 0, POSIX_FADV_DONTNEED); root = h; umask(0); snprintf(mark, sizeof mark, "%s", p); Ops all = { 0 }; if (!logs(&all)) return 1; if (!all.n) return 3;
     u32 seg, op, s = 0, from = 0, done = 0, bad = 0; at_get(hd.gen, &seg, &op); double t0 = ms();
     for (u32 i = 0; i <= all.n; i++) { if (i < all.n && all.r[i]->op != 'N' && all.r[i]->op != 'B') continue; if (s >= seg) {
-            Ops o = { 0 }; tidy(all.r + from, i - from, &o, true); u32 k = s == seg ? op : 0; for (; k < o.n; k++) { if (o.r[k]->op != 'W' && !names(o.r[k])) { bad++; fprintf(stderr, "krox-store: %c %s: %s\n", o.r[k]->op, p1(o.r[k]), strerror(errno)); } if (!at_set(hd.gen, s, k + 1)) return fail("writing down how far it got"); } for (k = 0; k < o.n; k++) if (o.r[k]->op == 'W' && !fill(o.r[k])) { if (errno == ENOSPC || errno == EIO) return fail(p1(o.r[k])); bad++; fprintf(stderr, "krox-store: %s: %s\n", p1(o.r[k]), strerror(errno)); } done += o.n; for (k = 0; k < o.n; k++) { struct stat st; if (o.r[k]->op == 'M' && !lstat(full(p1(o.r[k])), &st) && S_ISDIR(st.st_mode)) looks_r(full(p1(o.r[k])), o.r[k]); }
+            Ops o = { 0 }; tidy(all.r + from, i - from, &o, true); u32 k = s == seg ? op : 0; for (; k < o.n; k++) { if (o.r[k]->op != 'W' && !names(o.r[k])) { bad++; fprintf(stderr, "krox-store: %c %s: %s\n", o.r[k]->op, p1(o.r[k]), strerror(errno)); } if (!at_set(hd.gen, s, k + 1)) return fail("writing down how far it got"); } for (k = 0; k < o.n; k++) if (o.r[k]->op == 'W' && !fill(o.r[k])) { if (errno == ENOSPC || errno == EIO) return fail(p1(o.r[k])); bad++; fprintf(stderr, "krox-store: %s: %s\n", p1(o.r[k]), strerror(errno)); } done += o.n; for (k = 0; k < o.n; k++) { struct stat st; const char *q = o.r[k]->op == 'R' ? p2(o.r[k]) : p1(o.r[k]); if (strchr("MAR", o.r[k]->op) && !lstat(full(q), &st) && S_ISDIR(st.st_mode)) looks_r(full(q), o.r[k]); /* in their order: the last word on a folder counts */ }
             int d = open(h, O_RDONLY | O_DIRECTORY | O_CLOEXEC); if (d >= 0) { syncfs(d); close(d); } syncfs(f);
             if (i < all.n && all.r[i]->op == 'N') { u32 id = kept(disk, p1(all.r[i])); char x[60], v[20]; snprintf(x, sizeof x, "user.krox.m%llu", (unsigned long long)all.r[i]->size); int n = snprintf(v, sizeof v, "%u", id); if (!id || setxattr(mark, x, v, (size_t)n, 0)) fprintf(stderr, "krox-store: the state \"%s\" could not be kept\n", p1(all.r[i])); }
             if (!at_set(hd.gen, s + 1, 0)) return fail("writing down how far it got"); syncfs(f);
