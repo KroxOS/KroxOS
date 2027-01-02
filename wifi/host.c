@@ -18,6 +18,8 @@ static u32 mode = 1; bool by_hand; static struct { u8 *p; size_t n; } rings[48];
 static void out(const void *p, size_t n) { const u8 *a = (const u8 *)((uintptr_t)p & ~63ul), *e = (const u8 *)p + n; for (; a < e; a += 64) __builtin_ia32_clflush(a); __sync_synchronize(); }
 void hand_rings(void) { for (int i = 0; i < 48; i++) if (rings[i].p) out(rings[i].p, rings[i].n); }
 static u32 envn(const char *n, u32 v) { const char *s = getenv(n); return s ? (u32)strtoul(s, NULL, 0) : v; }
+/* What Linux writes is 2; the tests write other things to see the card refuse (KROX_LOCK). */
+u32 host_lock(void) { return envn("KROX_LOCK", 2) & 3; }
 /* memory for the card */
 void *arena_get(size_t n) { u32 k = (u32)((n + UNIT - 1) / UNIT), run = 0; for (int pass = 0; pass < 2; pass++) { for (u32 i = pass ? 0 : hint; i < units; i++) { if (used[i]) { run = 0; i += big[i] ? big[i] - 1 : 0; continue; } if (++run == k) { u32 a = i + 1 - k; memset(used + a, 1, k); big[a] = k; hint = i + 1; return arena + (size_t)a * UNIT; } } run = 0; hint = 0; } fprintf(stderr, "no memory left for the card\n"); return NULL; }
 void arena_put(void *p) { if (!p) return; u32 a = (u32)((u8 *)p - arena) / UNIT; if (a >= units || !big[a]) { fprintf(stderr, "memory given back twice\n"); abort(); } memset(used + a, 0, big[a]); big[a] = 0; if (a < hint) hint = a; }
