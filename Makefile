@@ -59,7 +59,7 @@ build/krox-power: src/power.c | build
 	$(CC) $(CFLAGS) -o $@ $<
 # our own kernel
 KSRC := $(wildcard kernel/*.c)
-KFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fno-stack-protector -mno-red-zone -mgeneral-regs-only -mcmodel=kernel -fno-pic -fno-asynchronous-unwind-tables -fno-omit-frame-pointer
+KFLAGS := -std=gnu11 -O2 -Wall -Wextra -Wno-misleading-indentation -Wno-unused-function -ffreestanding -fstack-protector-strong -mstack-protector-guard=global -fcf-protection=none -mindirect-branch=thunk-inline -fzero-call-used-regs=used-gpr -mno-red-zone -mgeneral-regs-only -mcmodel=kernel -fno-pic -fno-asynchronous-unwind-tables -fno-omit-frame-pointer
 kernel: build/krox-kernel
 build/krox-kernel: $(KSRC) kernel/boot.S kernel/k.h kernel/save.h kernel/font.h kernel/link.ld | build
 	mkdir -p build/k && cd build/k && $(CC) $(KFLAGS) -c $(addprefix ../../,$(KSRC)) ../../kernel/boot.S

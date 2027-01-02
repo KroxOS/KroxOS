@@ -3,7 +3,7 @@
 char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
 extern u64 vectors[256]; void load_segs(void); void sys_entry(void), sys_entry32(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
-u32 fpu_size = 512; static bool have_xsave, have_opt; static u64 xmask;
+u32 fpu_size = 512; static bool have_xsave, have_opt; u64 xmask;
 
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
 static u64 read_rtc(void) {
@@ -66,18 +66,19 @@ static void trap_do(Regs *r) {
     u64 n = r->no; bool user = r->cs & 3;
     if (user && cur) { cur->regs = r; u64 t = rdtsc(); cur->ut += t - cur->t_in; cpus[me()].tut += t - cur->t_in; cur->t_in = t; }
     if (n >= 32 && n < 48) {
-        eoi(n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
+        eoi(n); rng_event((u32)n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { la_w(0xb0, 0); tick(r); if (user && resched) schedule(); return; }
-    if (n == 0x41) { la_w(0xb0, 0); usb_irq(-1); if (user && resched) schedule(); return; }
+    if (n == 0x41) { la_w(0xb0, 0); rng_event(0x41); usb_irq(-1); if (user && resched) schedule(); return; }
     if (n == 0x43) { la_w(0xb0, 0); if (user && resched) schedule(); return; }
     if (n == 0xff) return; if (n == 0x80 && user) { r->rax = (u64)((u32)r->rax == 243 ? set_area((u32)r->rbx) : -ENOSYS); return; }      /* the one old call Wine makes from 64-bit code */
     u64 a = 0; if (n == 14) __asm__ volatile("mov %%cr2,%0" : "=r"(a));
-    if (n == 14 && a < USER_END && cur && cur->p->mm) {
+    bool copies = (r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) || (r->rip >= (u64)ustr && r->rip < (u64)ustr_end);      /* only there the kernel may touch what belongs to a program */
+    if (n == 14 && a < USER_END && cur && cur->p->mm && (user || copies)) {
         extern u64 pf_n, pf_t; u64 t0 = rdtsc(); int s = mm_fault(cur->p->mm, a, r->err & 2, r->err & 16, user); if (trace_name[0] && (trace_name[0] == '*' || !strcmp(cur->comm, trace_name))) { pf_n++; pf_t += rdtsc() - t0; } if (!s) return;
         if (user) { sig_fault(s, 1, a); return; }
     }
-    if (!user && n == 14 && ((r->rip >= (u64)ucopy && r->rip < (u64)ucopy_end) || (r->rip >= (u64)ustr && r->rip < (u64)ustr_end))) { r->rip = (u64)ucopy_bad; return; }
+    if (!user && n == 14 && copies) { r->rip = (u64)ucopy_bad; return; }
     if (user) {
         extern bool show_errs; extern void last_calls(void); if (show_errs) last_calls();
         static const u8 sig[32] = { [0] = SIGFPE, [1] = SIGTRAP, [3] = SIGTRAP, [4] = SIGSEGV, [5] = SIGSEGV, [6] = SIGILL, [12] = SIGBUS, [13] = SIGSEGV, [14] = SIGSEGV, [16] = SIGFPE, [17] = SIGBUS, [19] = SIGFPE };
@@ -97,7 +98,7 @@ static void cpu_regs(Cpu *c) {
 }
 static u64 pat;
 void cpu_up(u32 i); void cpu_up(u32 i) {          /* another processor puts itself into the same state as the first */
-    cpu_regs(&cpus[i]); wrmsr(0x277, pat); fpu_init(); if (x2) wrmsr(0x1b, rdmsr(0x1b) | 1 << 10 | 1 << 11); la_w(0xf0, 0x1ff); la_w(0x80, 0); la_w(0x350, 1 << 16); la_w(0x360, 0x400); la_w(0x3e0, 3); la_w(0x320, dl_msr ? 2 << 17 | 0x40 : 0x40);
+    cpu_regs(&cpus[i]); wrmsr(0x277, pat); guard_cpu(); fpu_init(); if (x2) wrmsr(0x1b, rdmsr(0x1b) | 1 << 10 | 1 << 11); la_w(0xf0, 0x1ff); la_w(0x80, 0); la_w(0x350, 1 << 16); la_w(0x360, 0x400); la_w(0x3e0, 3); la_w(0x320, dl_msr ? 2 << 17 | 0x40 : 0x40);
 }
 void set_kstack(u64 top) { Cpu *c = &cpus[me()]; c->tss.rsp0 = top; c->kstack = top; }
 void acpi_init(const u8 *), acpi_off(void), acpi_reset(void);
@@ -114,11 +115,12 @@ void kmain(u32 mb) {
         if (t[0] == 15 || (t[0] == 14 && !rsdp)) rsdp = (u8 *)(t + 2);
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
     }
-    cpu_regs(&cpus[0]); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
+    cpu_regs(&cpus[0]); rng_init(); guard_early(); guard_cpu(); pmm_init(mb); fpu_init(); con_init(); con_quiet = false; time_init(); acpi_init(rsdp); clock_init();
     kprintf("\033[1;31mKrox\033[0m kernel 1.4, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init();
-    { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } }
+    { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } } guard_map(); rng_add(&boot_real, 8);
     fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); input_init(); { extern void usb_init(void); usb_init(); } { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    { char g[4] = ""; extern void guard_test(int); if (opt("guardtest=", g, 4)) guard_test(g[0] - '0'); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
     memcpy(t->comm, "init", 5); memcpy(t->p->comm, "init", 5);

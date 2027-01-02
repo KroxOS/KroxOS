@@ -51,16 +51,17 @@ static inline void ldel(List *x) { x->n->p = x->p; x->p->n = x->n; x->n = x->p =
 /* ---- memory ---- */
 void pmm_init(u64 mb); u64 palloc(void); u64 pallocz(void); void pref(u64 p); void pput(u64 p); u32 pcount(u64 p); u64 pcontig(u32 n); void pmm_give(u64 p, u64 len); bool mem_want(u64 pages);
 void img_init(const u8 *, u64 len, u64 total); u64 img_page(u64 no, u64 lo, u64 hi); bool img_has(u64 no); void img_fetch(u64 no, u64 lo, u64 hi); void disk_irq(int n); extern u32 disk_pci, usb_pci; bool img_in_ram(void); void img_drop(u64 n); extern u64 img_cached, img_reads;
-extern u64 mem_total, mem_free; void *kmalloc(size_t); void *kzalloc(size_t); void kfree(void *); void *krealloc(void *, size_t); size_t ksize(void *);
+extern u64 mem_total, mem_free; u64 mem_spare(void); void *kmalloc(size_t); void *kmalloc_try(size_t); void *kzalloc(size_t); void kfree(void *); void *krealloc(void *, size_t); size_t ksize(void *);
 struct Node; struct File;
 typedef struct { u64 a, e; u32 prot, flags; struct Node *n; u64 off; u64 phys; } Vma;   /* phys: device memory */
 typedef struct Mm { int ref; u64 cr3; Vma *v; int nv, cap; u64 brk0, brk, hint, stack_lo; u64 rss, arg0, arg1, env0, env1; } Mm;
 enum { PTE_P = 1, PTE_W = 2, PTE_U = 4, PTE_WC = 1 << 3 | 0, PTE_IMG = 1 << 9 /* a page of the system image: may be dropped */, PTE_DEV = 1 << 10 };
 #define PTE_NX (1ul << 63)
 Mm *mm_new(void); Mm *mm_fork(Mm *); void mm_put(Mm *); void mm_use(Mm *); int mm_fault(Mm *, u64 addr, bool write, bool exec, bool may_sleep); Vma *vma_at(Mm *, u64);
-i64 mm_map(Mm *, u64 addr, u64 len, u32 prot, u32 flags, struct Node *, u64 off, u64 phys); i64 mm_unmap(Mm *, u64, u64); i64 mm_protect(Mm *, u64, u64, u32); i64 mm_remap(Mm *, u64, u64, u64, u32, u64); u64 mm_phys(Mm *, u64);
+i64 mm_map(Mm *, u64 addr, u64 len, u32 prot, u32 flags, struct Node *, u64 off, u64 phys); i64 mm_unmap(Mm *, u64, u64); i64 mm_protect(Mm *, u64, u64, u32); i64 mm_remap(Mm *, u64, u64, u64, u32, u64); u64 mm_phys(Mm *, u64); u64 mm_next(Mm *, u64 a, u64 e); Vma *vma_next(Mm *, u64); void mm_zap(Mm *, u64 a, u64 e);
+u64 rnd(void); void rng_get(void *, size_t), rng_add(const void *, size_t), rng_event(u32 what), rng_init(void), guard_early(void), guard_cpu(void), guard_map(void); extern bool has_smap, has_smep;      /* guard.c */
 void mm_drop_file(struct Node *, u64 from);
-enum { PROT_R = 1, PROT_W = 2, PROT_X = 4, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_FIXED = 16, MAP_ANON = 32, MAP_GROWSDOWN = 256, MAP_NORESERVE = 0x4000, MAP_POPULATE = 0x8000, MAP_FIXED_NOREPLACE = 0x100000 };
+enum { PROT_R = 1, PROT_W = 2, PROT_X = 4, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_FIXED = 16, MAP_ANON = 32, MAP_GROWSDOWN = 256, MAP_NORESERVE = 0x4000, MAP_POPULATE = 0x8000, MAP_FIXED_NOREPLACE = 0x100000, VM_RO = 1 << 29 /* may never be written: the file was opened for reading */ };
 int copy_in(void *k, const void *u, size_t n); int copy_out(void *u, const void *k, size_t n); i64 str_in(char *k, const void *u, size_t max); /* 0 or -EFAULT */
 #define GET(k, u) copy_in(&(k), (const void *)(u), sizeof(k))
 #define PUT(u, k) copy_out((void *)(u), &(k), sizeof(k))
@@ -155,7 +156,7 @@ typedef struct { u64 phys; u32 w, h, pitch, bpp; u8 rp, gp, bp; } Fb; extern Fb 
 void con_init(void); void con_write(const char *, size_t); extern bool con_quiet; void tty_init(void); void tty_input(Tty *, const char *, size_t); extern Tty *tty0; void input_init(void); void kbd_irq(void); void mouse_irq(void); void serial_irq(void); bool con_graphics(void); void tty_hangup_session(Proc *); void ipc_init(void); void futex_wake_addr(u64 uaddr, int n); i64 syscall(Regs *);
 void power_off(void) __attribute__((noreturn)); void power_reset(void) __attribute__((noreturn)); extern char cmdline[512];
 
-enum { EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EACCES = 13, EFAULT = 14, ENOTBLK = 15, EBUSY = 16, EEXIST = 17, EXDEV = 18, ENODEV = 19, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ENFILE = 23, EMFILE = 24, ENOTTY = 25, EFBIG = 27, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EMLINK = 31, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ENOSYS = 38, ENOTEMPTY = 39, ELOOP = 40, ENODATA = 61, EOVERFLOW = 75, ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, EPROTOTYPE = 91, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, EADDRINUSE = 98, ENETUNREACH = 101, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107, ETIMEDOUT = 110, ECONNREFUSED = 111, EALREADY = 114, EINPROGRESS = 115, ERESTART = 512 };
+enum { EPERM = 1, ENOENT = 2, ESRCH = 3, EINTR = 4, EIO = 5, ENXIO = 6, E2BIG = 7, ENOEXEC = 8, EBADF = 9, ECHILD = 10, EAGAIN = 11, ENOMEM = 12, EACCES = 13, EFAULT = 14, ENOTBLK = 15, EBUSY = 16, EEXIST = 17, EXDEV = 18, ENODEV = 19, ENOTDIR = 20, EISDIR = 21, EINVAL = 22, ENFILE = 23, EMFILE = 24, ENOTTY = 25, EFBIG = 27, ENOSPC = 28, ESPIPE = 29, EROFS = 30, EMLINK = 31, EPIPE = 32, ERANGE = 34, ENAMETOOLONG = 36, ENOSYS = 38, ENOTEMPTY = 39, ELOOP = 40, ENODATA = 61, EOVERFLOW = 75, ENOTSOCK = 88, EDESTADDRREQ = 89, EMSGSIZE = 90, EPROTOTYPE = 91, ENOPROTOOPT = 92, EPROTONOSUPPORT = 93, EOPNOTSUPP = 95, EAFNOSUPPORT = 97, ENOLCK = 37, EADDRINUSE = 98, ENETUNREACH = 101, ECONNRESET = 104, EISCONN = 106, ENOTCONN = 107, ETIMEDOUT = 110, ECONNREFUSED = 111, EALREADY = 114, EINPROGRESS = 115, ERESTART = 512 };
 
 #define PRIV(p) (!(p)->euid || (p)->caps)
 extern char trace_name[16];

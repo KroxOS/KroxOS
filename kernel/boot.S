@@ -1,6 +1,15 @@
 /* Start: GRUB hands over in 32-bit mode; from here to 64-bit C. */
 .set KBASE, 0xffffffff80000000
 .set PHYS, 0xffff800000000000
+/* stac/clac: three bytes that do nothing until guard_early fills them in */
+.macro SHUT
+771: .byte 0x0f, 0x1f, 0x00
+    .pushsection .smap, "a"; .quad 771b, 0; .popsection
+.endm
+.macro OPEN
+772: .byte 0x0f, 0x1f, 0x00
+    .pushsection .smap, "a"; .quad 772b, 1; .popsection
+.endm
 .section .mb2,"a"
 .align 8
 mb: .long 0xe85250d6, 0, mbe-mb, -(0xe85250d6 + (mbe-mb))
@@ -118,6 +127,7 @@ flush_ipi:
     jz 1f
     swapgs
 1:  PUSHR
+    SHUT
     cld
     call flush_c
     POPR
@@ -131,6 +141,7 @@ trap:
     jz 1f
     swapgs
 1:  PUSHR
+    SHUT
     cld
     movq %rsp, %rdi
     call trap_c
@@ -196,6 +207,7 @@ new_thread:
 /* ---- copies that may meet a bad address: 0, or -14 ---- */
 .globl ucopy, ucopy_end, ucopy_bad, ustr, ustr_end
 ucopy:
+    OPEN
     cmpq $4, %rdx                /* a word is read and written in one go: another processor may be at it */
     je 4f
     movq %rdx, %rcx
@@ -206,21 +218,26 @@ ucopy:
     movq %rdx, %rcx
     andq $7, %rcx
 1:  rep movsb
+    SHUT
     xorl %eax, %eax
     ret
 4:  movl (%rsi), %ecx
     movl %ecx, (%rdi)
+    SHUT
     xorl %eax, %eax
     ret
 .globl ucas
 ucas:                           /* (address, old, new) */
+    OPEN
     movl %esi, %eax
     lock cmpxchgl %edx, (%rdi)
+    SHUT
     sete %al
     movzbl %al, %eax
     ret
 ucopy_end:
 ustr:                           /* (k, u, max) -> length, or -36 */
+    OPEN
     xorl %eax, %eax
 1:  cmpq %rdx, %rax
     jae 2f
@@ -231,9 +248,11 @@ ustr:                           /* (k, u, max) -> length, or -36 */
     incq %rax
     jmp 1b
 2:  movq $-36, %rax
-3:  ret
+3:  SHUT
+    ret
 ustr_end:
 ucopy_bad:
+    SHUT
     movq $-14, %rax
     ret
 .globl load_segs
@@ -298,7 +317,7 @@ tr_idx: .long 0
 tramp_end:
 .section .bss
 .align 4096
-.globl pml4, pdpt
+.globl pml4, pdpt, pdptk
 pml4: .skip 4096
 pdpt: .skip 4096
 pdptk: .skip 4096

@@ -68,7 +68,7 @@ void schedule(void) {
 }
 /* Long work inside the kernel stops here for a moment: interrupts come in, and who is more urgent goes first. Only where the
    caller holds references to everything it goes on with. */
-void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); kshare(); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); }
+void breathe(void) { if (!cur) return; __asm__ volatile("sti; nop; cli"); kshare(); if (resched || (now_ns() >= slice_end && top_level() < LV)) schedule(); if (arm_) arm(); /* the clock rings once: without this nobody who sleeps would be woken until we are done */ }
 void yield(void) { kshare(); gave_way = true; schedule(); }      /* behind everybody who works: the one it waits for may be among them */
 static void idle_first(void) { reap_corpse(); idle_loop(); }
 /* The first processor reads the first program from the disk before it ever had nothing to do: a place to wait has to be there already. */
@@ -151,7 +151,7 @@ i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if (!(fl & 0x100) ) { t->altsp = cur->altsp; t->altsz = cur->altsz; t->altfl = cur->altfl; }
     i32 id = t->tid; if (fl & 0x100000) PUT(ptid, id);
     if (fl & 0x200000) t->clear_tid = ctid;
-    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!mm_fault(t->p->mm, ctid, true, false, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
+    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!(ctid & 3) && ctid < USER_END && !mm_fault(t->p->mm, ctid, true, false, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
     bool vf = fl & 0x4000; if (vf) { t->vfork = cur; cur->vfwait = true; }
     t->state = T_RUN; enqueue(t, true); while (vf && cur->vfwait) { cur->state = T_SLEEP; cur->intr = false; schedule(); }
     return id;

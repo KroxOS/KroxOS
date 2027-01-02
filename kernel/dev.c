@@ -99,7 +99,7 @@ static i64 tty_read(File *f, void *u, size_t n, u64 *pos) {
     return (i64)got;
 }
 static i64 tty_write(File *f, const void *u, size_t n, u64 *pos) {
-    (void)pos; Tty *t = f->priv; char b[1024]; size_t d = 0; while (d < n) { if (t->hup) return -EIO; size_t k = MIN(n - d, sizeof b); if (t->pty && out_room(t) < 2 * k + 8) { if (f->flags & O_NONBLOCK) return d ? (i64)d : -EAGAIN; if (wq_sleep(&t->wr, 0, true) == -EINTR) return d ? (i64)d : -ERESTART; continue; } if (copy_in(b, (const char *)u + d, k)) return -EFAULT; cooked(t, b, k); d += k; } return (i64)d;
+    (void)pos; Tty *t = f->priv; char b[1024]; size_t d = 0; while (d < n) { if (t->hup) return -EIO; if (d && !(d & 4095)) { breathe(); if (sig_waiting(cur)) return (i64)d; } size_t k = MIN(n - d, sizeof b); if (t->pty && out_room(t) < 2 * k + 8) { if (f->flags & O_NONBLOCK) return d ? (i64)d : -EAGAIN; if (wq_sleep(&t->wr, 0, true) == -EINTR) return d ? (i64)d : -ERESTART; continue; } if (copy_in(b, (const char *)u + d, k)) return -EFAULT; cooked(t, b, k); d += k; } return (i64)d;
 }
 static int tty_poll(File *f, PollCtx *c) { Tty *t = f->priv; poll_on(c, &t->rd); poll_on(c, &t->wr); return (has(t) ? POLLIN | POLLRDNORM : 0) | (out_room(t) > 2100 ? POLLOUT | POLLWRNORM : 0) | (t->hup ? POLLHUP | POLLIN : 0); }
 static void tty_free(Tty *t) { if (--t->ref) return; if (t->pty) { EACH(i, &procs) { Proc *q = OF(i, Proc, all); if (q->tty == t) q->tty = NULL; } ptys[t->idx] = NULL; if (t->node && t->node->dent) dir_del(t->node->dent); if (t->node) node_put(t->node); kfree(t->ob); wq_free(&t->rd); wq_free(&t->wr); kfree(t); } }
@@ -113,8 +113,8 @@ static i64 tty_ioctl(File *f, u32 c, u64 a) {
     Tty *t = f->priv; i32 v; Proc *p = cur->p; switch (c) {
     case 0x5401: return copy_out((void *)a, &t->t, 36); case 0x5402: case 0x5403: case 0x5404: { u32 l = t->t.l; if (copy_in(&t->t, (void *)a, 36)) return -EFAULT; if (c == 0x5404) { t->r = t->w = t->lines = t->el = 0; } if (l & 2 && !(t->t.l & 2) && t->lines) t->lines = 0; else if (!(l & 2) && t->t.l & 2) { t->lines = 0; for (u32 i = t->r; i != t->w; i = (i + 1) % sizeof t->in) t->lines += t->in[i] == '\n'; } return 0; }
     case 0x540b: t->r = t->w = t->lines = t->el = 0; return 0; case 0x5409: case 0x540a: case 0x5425: return 0;
-    case 0x540e: if (p->pid != p->sid) return -EPERM; if (p->tty == t) return 0; p->tty = t; t->sid = p->sid; t->pgrp = p->pgid; return 0; case 0x5422: p->tty = NULL; return 0;
-    case 0x540f: v = t->pgrp; return PUT(a, v); case 0x5410: if (GET(v, a)) return -EFAULT; t->pgrp = v; return 0; case 0x5429: v = t->sid; return PUT(a, v);
+    case 0x540e: if (p->pid != p->sid) return -EPERM; if (p->tty == t && t->sid == p->sid) return 0; if (p->tty && p->tty != t) return -EPERM; if (t->sid && t->sid != p->sid && !(a == 1 && PRIV(p))) return -EPERM; p->tty = t; t->sid = p->sid; t->pgrp = p->pgid; return 0; case 0x5422: if (p->tty == t && p->pid == p->sid && t->sid == p->sid) t->sid = t->pgrp = 0; p->tty = NULL; return 0;
+    case 0x540f: v = t->pgrp; return PUT(a, v); case 0x5410: { if (GET(v, a)) return -EFAULT; if (p->tty != t || t->sid != p->sid) return -ENOTTY; if (v <= 0) return -EINVAL; bool ours = false; EACH(i, &procs) { Proc *q = OF(i, Proc, all); ours |= q->pgid == v && q->sid == p->sid; } if (!ours) return -EPERM; t->pgrp = v; return 0; }      /* Ctrl+C goes there: only to a group of this session */ case 0x5429: v = t->sid; return PUT(a, v);
     case 0x5413: return copy_out((void *)a, t->ws, 8); case 0x5414: { u16 w[4]; if (GET(w, a)) return -EFAULT; if (memcmp(w, t->ws, 8)) { memcpy(t->ws, w, 8); if (t->pgrp) sig_group(t->pgrp, SIGWINCH); } return 0; }
     case 0x541b: v = 0; if (has(t)) v = (i32)((t->w - t->r + sizeof t->in) % sizeof t->in); return PUT(a, v); case 0x5411: v = t->pty ? (i32)((t->ow - t->or_) & (OB - 1)) : 0; return PUT(a, v); case 0x5424: v = 0; return PUT(a, v); case 0x5423: return 0; default: return t->pty ? -ENOTTY : vt_ioctl(f, c, a); }
 }
@@ -127,7 +127,7 @@ void tty_hangup_session(Proc *p) { Tty *t = p->tty; if (p->pid == p->sid && t &&
 static i64 ptm_open(File *f) { int i = 0; while (i < 64 && ptys[i]) i++; if (i == 64) return -ENOSPC; Tty *t = tty_new(); t->pty = t->master_open = true; t->ob = kmalloc(OB); t->idx = i; ptys[i] = t; char b[24]; snprintf(b, sizeof b, "/dev/pts/%d", i); Node *n = mkdev(b, S_CHR | 0620, MKDEV(136, (u32)i), &tty_ops); n->priv = t; n->uid = cur->p->uid; n->gid = 5; t->node = node_get(n); f->priv = t; return 0; }
 static void ptm_close(File *f) { Tty *t = f->priv; t->hup = true; t->master_open = false; if (t->pgrp) { sig_group(t->pgrp, SIGHUP); sig_group(t->pgrp, SIGCONT); } wq_wake(&t->rd); wq_wake(&t->wr); if (t->node && t->node->dent) dir_del(t->node->dent); tty_free(t); }
 static i64 ptm_read(File *f, void *u, size_t n, u64 *pos) { (void)pos; Tty *t = f->priv; while (t->or_ == t->ow) { if (t->stopped) return -EIO; if (f->flags & O_NONBLOCK) return -EAGAIN; if (wq_sleep(&t->rd, 0, true) == -EINTR) return -ERESTART; } size_t d = 0; u8 z = 0; if (t->pkt && n) { if (PUT(u, z)) return -EFAULT; d = 1; } while (d < n && t->or_ != t->ow) { size_t k = MIN(n - d, (size_t)(t->ow > t->or_ ? t->ow - t->or_ : OB - t->or_)); if (copy_out((char *)u + d, t->ob + t->or_, k)) return -EFAULT; t->or_ = (u32)((t->or_ + k) & (OB - 1)); d += k; } wq_wake(&t->wr); return (i64)d; }
-static i64 ptm_write(File *f, const void *u, size_t n, u64 *pos) { (void)pos; Tty *t = f->priv; char b[512]; size_t d = 0; while (d < n) { size_t k = MIN(n - d, sizeof b); if (copy_in(b, (const char *)u + d, k)) return -EFAULT; tty_input(t, b, k); d += k; } return (i64)n; }
+static i64 ptm_write(File *f, const void *u, size_t n, u64 *pos) { (void)pos; Tty *t = f->priv; char b[512]; size_t d = 0; while (d < n) { if (d && !(d & 4095)) { breathe(); if (sig_waiting(cur)) return (i64)d; } size_t k = MIN(n - d, sizeof b); if (copy_in(b, (const char *)u + d, k)) return -EFAULT; tty_input(t, b, k); d += k; } return (i64)n; }
 static int ptm_poll(File *f, PollCtx *c) { Tty *t = f->priv; poll_on(c, &t->rd); return (t->or_ != t->ow ? POLLIN | POLLRDNORM : 0) | POLLOUT | POLLWRNORM | (t->stopped ? POLLHUP : 0); }
 static i64 ptm_ioctl(File *f, u32 c, u64 a) { Tty *t = f->priv; i32 v; if (c == 0x80045430) { u32 i = (u32)t->idx; return PUT(a, i); } if (c == 0x40045431) return 0; if (c == 0x5420) { if (GET(v, a)) return -EFAULT; t->pkt = v; return 0; } if (c == 0x5441) { char b[24]; snprintf(b, sizeof b, "/dev/pts/%d", t->idx); File *s; i64 e = file_open(-100, b, (u32)a & ~(u32)O_CLOEXEC, 0, &s); if (e) return e; return fd_add(s, a & O_CLOEXEC, 0); } if (c == 0x541b) { v = (i32)((t->ow - t->or_) & (OB - 1)); return PUT(a, v); } return tty_ioctl(f, c, a); }
 static const Ops ptm_ops = { ptm_open, ptm_close, ptm_read, ptm_write, ptm_poll, ptm_ioctl, NULL };
@@ -136,12 +136,14 @@ void tty_init(void) { tty0 = tty_new(); ttys = tty_new(); if (rows) { tty0->ws[0
 /* ---- simple devices ---- */
 u64 rnd(void);
 static i64 null_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return 0; } static i64 null_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)p; return (i64)n; }
-static i64 zero_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; static const u8 z[PG]; for (size_t d = 0; d < n; d += PG) if (copy_out((u8 *)u + d, z, MIN(n - d, PG))) return -EFAULT; return (i64)n; }
+static i64 zero_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; static const u8 z[PG]; for (size_t d = 0; d < n; d += PG) { if (copy_out((u8 *)u + d, z, MIN(n - d, PG))) return -EFAULT; if (!(d & 0xfffff)) { breathe(); if (cur->killed) return -EINTR; } } return (i64)n; }
 static i64 full_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)u; (void)n; (void)p; return -ENOSPC; }
-static i64 rand_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; for (size_t d = 0; d < n; d += 8) { u64 v = rnd(); if (copy_out((u8 *)u + d, &v, MIN(n - d, 8ul))) return -EFAULT; } return (i64)n; }
+i64 rand_out(u64 u, size_t n); i64 rand_out(u64 u, size_t n) { u8 b[256]; size_t d = 0; while (d < n) { size_t k = MIN(n - d, sizeof b); rng_get(b, k); if (copy_out((u8 *)u + d, b, k)) return d ? (i64)d : -EFAULT; d += k; if (!(d & 0xffff)) breathe(); } memset(b, 0, sizeof b); __asm__ volatile("" : : "r"(b) : "memory"); return (i64)n; }
+static i64 rand_rd(File *f, void *u, size_t n, u64 *p) { (void)f; (void)p; return rand_out((u64)u, MIN(n, 1ul << 25)); }
+static i64 rand_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)p; u8 b[64]; for (size_t d = 0; d < MIN(n, 4096ul); d += 64) { size_t k = MIN(n - d, 64ul); if (copy_in(b, (const u8 *)u + d, k)) return -EFAULT; rng_add(b, k); } return (i64)n; }
 static int always(File *f, PollCtx *c) { (void)f; (void)c; return POLLIN | POLLOUT | POLLRDNORM | POLLWRNORM; }
 static i64 kmsg_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; (void)p; char b[256]; size_t k = MIN(n, 255ul); if (copy_in(b, u, k)) return -EFAULT; ser(b, k); return (i64)n; }
-static const Ops null_ops = { .read = null_rd, .write = null_wr, .poll = always }, zero_ops = { .read = zero_rd, .write = null_wr, .poll = always }, full_ops = { .read = zero_rd, .write = full_wr, .poll = always }, rand_ops = { .read = rand_rd, .write = null_wr, .poll = always }, kmsg_ops = { .read = null_rd, .write = kmsg_wr, .poll = always };
+static const Ops null_ops = { .read = null_rd, .write = null_wr, .poll = always }, zero_ops = { .read = zero_rd, .write = null_wr, .poll = always }, full_ops = { .read = zero_rd, .write = full_wr, .poll = always }, rand_ops = { .read = rand_rd, .write = rand_wr, .poll = always }, kmsg_ops = { .read = null_rd, .write = kmsg_wr, .poll = always };
 
 /* ---- screen memory for programs ---- */
 static i64 fb_ioctl(File *f, u32 c, u64 a) {
@@ -151,7 +153,7 @@ static i64 fb_ioctl(File *f, u32 c, u64 a) {
     if (c == 0x4604 || c == 0x4605 || c == 0x4606 || c == 0x4611) return 0;
     return -EINVAL;
 }
-static i64 fb_mmap(File *f, u64 *ph, u64 off, u64 len) { (void)f; if (off + len > UP((u64)fb.pitch * fb.h, PG)) return -EINVAL; *ph = fb.phys + off; return 0; }
+static i64 fb_mmap(File *f, u64 *ph, u64 off, u64 len) { (void)f; u64 max = UP((u64)fb.pitch * fb.h, PG); if (off > max || len > max - off) return -EINVAL; *ph = fb.phys + off; return 0; }
 static i64 fb_wr(File *f, const void *u, size_t n, u64 *p) { (void)f; u64 max = (u64)fb.pitch * fb.h; if (*p >= max) return -ENOSPC; n = MIN(n, max - *p); if (copy_in((u8 *)P2V(fb.phys) + *p, u, n)) return -EFAULT; *p += n; return (i64)n; }
 static i64 fb_rd(File *f, void *u, size_t n, u64 *p) { (void)f; u64 max = (u64)fb.pitch * fb.h; if (*p >= max) return 0; n = MIN(n, max - *p); if (copy_out(u, (u8 *)P2V(fb.phys) + *p, n)) return -EFAULT; *p += n; return (i64)n; }
 static const Ops fb_ops = { .read = fb_rd, .write = fb_wr, .ioctl = fb_ioctl, .mmap = fb_mmap, .poll = always };
