@@ -3,7 +3,7 @@
 char cmdline[512]; Fb fb; u64 tsc_khz, boot_real; static u64 tsc0, tsc_mul = 1ul << 32;
 extern u64 vectors[256]; void load_segs(void); void sys_entry(void), sys_entry32(void); extern u8 ucopy[], ucopy_end[], ustr[], ustr_end[], ucopy_bad[];
 static struct __attribute__((packed)) { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
-u32 fpu_size = 512; static bool have_xsave, have_opt; static u64 xmask;
+u32 fpu_size = 512; static bool have_xsave, have_opt; u64 xmask;
 
 static u8 cmos(u8 r) { outb(0x70, r); return inb(0x71); }
 static u64 read_rtc(void) {

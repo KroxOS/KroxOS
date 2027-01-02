@@ -64,6 +64,6 @@ i64 sig_return(Regs *r) {
     r->r8 = c->r8; r->r9 = c->r9; r->r10 = c->r10; r->r11 = c->r11; r->r12 = c->r12; r->r13 = c->r13; r->r14 = c->r14; r->r15 = c->r15; r->rdi = c->rdi; r->rsi = c->rsi; r->rbp = c->rbp; r->rbx = c->rbx; r->rdx = c->rdx; r->rax = c->rax; r->rcx = c->rcx; r->rsp = c->rsp; r->rip = c->rip; r->flags = (c->eflags & 0x40dd5) | 0x202; r->no = 0; r->cs = c->cs == 0x23 ? 0x23 : 0x33; r->ss = 0x2b;      /* back into 32-bit code, if it came from there */
     if (r->rip >= USER_END) proc_exit(SIGSEGV, true);
     cur->mask = u.mask & ~(SIGBIT(SIGKILL) | SIGBIT(SIGSTOP)); cur->altsp = u.ss_sp; cur->altsz = u.ss_flags & 2 ? 0 : u.ss_size;
-    if (c->fpstate) { if (!copy_in(cur->fpu, (void *)c->fpstate, fpu_size)) { u32 *sw = (u32 *)((u8 *)cur->fpu + 464); memset(sw, 0, 48); *(u32 *)((u8 *)cur->fpu + 24) &= 0xffff; if (fpu_size > 512) { u64 *h = (u64 *)((u8 *)cur->fpu + 512); h[0] &= 7 | 0xe0; memset(h + 1, 0, 56); } fpu_load(cur); } }
+    if (c->fpstate) { if (!copy_in(cur->fpu, (void *)c->fpstate, fpu_size)) { u32 *sw = (u32 *)((u8 *)cur->fpu + 464); memset(sw, 0, 48); *(u32 *)((u8 *)cur->fpu + 24) &= 0xffff; if (fpu_size > 512) { u64 *h = (u64 *)((u8 *)cur->fpu + 512); extern u64 xmask; h[0] &= xmask; memset(h + 1, 0, 56); } fpu_load(cur); } }
     return 0;
 }
