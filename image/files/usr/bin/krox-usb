@@ -16,6 +16,7 @@ keep) [ "$(id -u)" = 0 ] || exec sudo -n "$(readlink -f "$0")" "$@"
     for ((i = 0; i < n; i += 16)); do dd if=/dev/zero of="$I.new" bs=1M count=$((n - i < 16 ? n - i : 16)) seek=$i conv=notrunc,fdatasync status=none || { echo "E write"; exit 1; }; echo "P $((i * 90 / n))"; done
     mkfs.ext4 -q -F -m 0 -E lazy_itable_init=0,nodiscard -L KROXDISK "$I.new" && mount -o loop,noatime "$I.new" "$M" || { echo "E write"; exit 1; }; echo "P 93"
     mkdir -p "$M/krox" "$M/updates" "$M/data/up" "$M/data/work" && echo 0.4 > "$M/krox/installed" && : > "$M/krox/usb" && cp -a "$R/." "$M/data/up/" || { echo "E write"; exit 1; }       # what was done today comes along
+    krox-store make "$M" 2>/dev/null       # the space in which our own kernel saves
     sync -f "$M"; umount "$M" || { echo "E write"; exit 1; }; e2fsck -fp "$I.new" >/dev/null 2>&1; [ $? -lt 2 ] || { echo "E write"; exit 1; }; mv "$I.new" "$I" && sync && done_=1; echo "P 100"; echo "S done" ;;
 *) echo "krox-usb status | keep [MB]" >&2; exit 2 ;;
 esac

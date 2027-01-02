@@ -1,6 +1,7 @@
 /* The disc the system started from, and the pages of the system image that are in memory.
-   What the system is made of is only read. Writing (disk_raw) exists for one disc only, the virtual one called KROXDISK, and
-   store.c is the one that uses it, for the blocks that KroxOS itself set aside there.
+   What the system is made of is only read. Writing (disk_raw) exists for two things only, the virtual disk called KROXDISK, and on a stick
+   the one file krox-data.img, which holds a file system of that name; store.c is the one that uses it, for the blocks that KroxOS itself set
+   aside there. Where the pieces of that file lie is read once at the start; nothing else on a stick can be reached by writing.
    Three kinds are known: virtio (virtual machines), a CD drive on AHCI/SATA (real or virtual), and a USB stick (usb.c), where the image
    is a file on a FAT32 partition.
 */
@@ -53,8 +54,12 @@ static int cd_done(int z) {
 
 /* ---- USB stick ---- */
 void usb_start(void); int usb_disk_next(int), usb_disk_done(void); void usb_disk_go(int op, u64 sec, const u64 *pg, u32 n);
-static void us_go(int k) { Req *q = &rq[k]; usb_disk_go(q->op, q->sec ? q->sec : (u64)q->lba * 4, q->pg, q->n); } static int us_done(int k) { (void)k; return usb_disk_done(); }
+static void us_send(Req *q) { usb_disk_go(q->op, q->sec ? q->sec : (u64)q->lba * 4, q->pg, q->n); } static void us_go(int k) { us_send(&rq[k]); }
+/* A stick does one thing at a time. What store.c asks has a place of its own, so that who waits on the spot for a page never waits for a thread that cannot run. */
+static Req own_q; static bool own_hw; static int own_bad; /* it is with the stick now */ static int us_done(int k) { (void)k; return usb_disk_done(); }
 typedef struct { u32 pg, n; u64 sec; } Run; static Run *runs; static u32 nrun;        /* the pieces of the image file: pages pg.. lie from sector sec on */
+static Run *druns; static u32 ndrun;      /* the same for krox-data.img; its pages are counted from part_lo on */
+static Run *drun(u64 p) { u32 a = 0, b = ndrun; while (b - a > 1) { u32 m = (a + b) / 2; if (druns[m].pg <= p) a = m; else b = m; } return &druns[a]; }
 static Run *run_of(u64 p) { u32 a = 0, b = nrun; while (b - a > 1) { u32 m = (a + b) / 2; if (runs[m].pg <= p) a = m; else b = m; } return &runs[a]; }
 
 /* ---- where the image lies on the disc (ISO 9660, or a partition) ---- */
@@ -88,11 +93,32 @@ static bool rd(u64 sec) { for (int t = 0; t < 5; t++) { rq[0] = (Req){ .sec = se
 static struct { u64 fat, data; u32 spc, top; u64 have; } ft; static u32 fbuf[1024];
 static u32 f_next(u32 c) { u64 s = ft.fat + DOWN(c / 128, 8); if (ft.have != s + 1) { if (!rd(s)) return 0; memcpy(fbuf, page1, PG); ft.have = s + 1; } u32 v = fbuf[c % 1024] & 0xfffffff; return v >= 2 && v < ft.top ? v : 0; }
 static u32 f_find(u32 c, const char *nm, u32 *size) { for (int guard = 0; c && guard < 4096; guard++, c = f_next(c)) for (u32 s = 0; s < ft.spc; s += 8) { if (!rd(ft.data + (u64)(c - 2) * ft.spc + s)) return 0; for (u32 o = 0; o < MIN(ft.spc - s, 8u) * 512; o += 32) { u8 *r = page1 + o; if (!*r) return 0; if (*r != 0xe5 && (r[11] & 0xf) != 0xf && !(r[11] & 8) && !memcmp(r, nm, 11)) { *size = *(u32 *)(r + 28); return (u32)*(u16 *)(r + 20) << 16 | *(u16 *)(r + 26); } } } return 0; }
+/* A file with a long name in folder c. */
+static u32 f_long(u32 c, const char *nm, u32 *size) {
+    u16 got[64]; u32 len = (u32)strlen(nm); bool ok = false; memset(got, 0, sizeof got);
+    for (int guard = 0; c && guard < 4096; guard++, c = f_next(c)) for (u32 s = 0; s < ft.spc; s += 8) {
+        if (!rd(ft.data + (u64)(c - 2) * ft.spc + s)) return 0;
+        for (u32 o = 0; o < MIN(ft.spc - s, 8u) * 512; o += 32) {
+            u8 *r = page1 + o; if (!*r) return 0; if (*r == 0xe5) { ok = false; continue; }
+            if ((r[11] & 0x3f) == 0xf) { u32 k = (r[0] & 0x1fu); if (r[0] & 0x40) { memset(got, 0, sizeof got); ok = true; } if (!k || k > 4) { ok = false; continue; } u16 *g = got + (k - 1) * 13; memcpy(g, r + 1, 10); memcpy(g + 5, r + 14, 12); memcpy(g + 11, r + 28, 4); continue; }
+            bool same = ok && !(r[11] & 0x18) && !got[len]; for (u32 i = 0; same && i < len; i++) { u16 v = got[i]; if (v >= 'A' && v <= 'Z') v |= 32; same = v == (u8)nm[i]; } ok = false;
+            if (same) { *size = *(u32 *)(r + 28); return (u32)*(u16 *)(r + 20) << 16 | *(u16 *)(r + 26); }
+        }
+    }
+    return 0;
+}
+/* The pieces of a file of z bytes that begins at c. */
+static bool pieces(u32 c, u32 z, Run **to, u32 *n) {
+    u32 cap = 0, per = ft.spc / 8, want = (u32)(UP((u64)z, PG) / PG), at = 0; Run *r = NULL; *n = 0;
+    while (at < want) { if (!c) { kfree(r); *to = NULL; *n = 0; return false; } u64 s = ft.data + (u64)(c - 2) * ft.spc; if (*n && r[*n - 1].sec + (u64)r[*n - 1].n * 8 == s) r[*n - 1].n += per; else { if (*n == cap) r = krealloc(r, (cap = cap ? cap * 2 : 64) * sizeof *r); r[(*n)++] = (Run){ at, per, s }; } at += per; c = f_next(c); }
+    *to = r; return true;
+}
 static bool fat_at(u64 lo, const u8 *head) {
     if (!rd(lo) || page1[510] != 0x55 || page1[511] != 0xaa || *(u16 *)(page1 + 11) != 512 || *(u16 *)(page1 + 22) || !page1[13]) return false; u32 fsz = *(u32 *)(page1 + 36), all = *(u32 *)(page1 + 32), root = *(u32 *)(page1 + 44); ft.spc = page1[13]; ft.fat = lo + *(u16 *)(page1 + 14); ft.data = ft.fat + (u64)page1[16] * fsz; ft.have = 0; if (!fsz || ft.spc < 8) return false; ft.top = (u32)((all - (ft.data - lo)) / ft.spc) + 2;
     u32 z, c = f_find(root, "KROX       ", &z); if (!c || !(c = f_find(c, "SYSTEM  IMG", &z)) || !rd(ft.data + (u64)(c - 2) * ft.spc) || memcmp(page1, head, 32)) return false;
-    u32 cap = 0, per = ft.spc / 8, want = (u32)(UP((u64)z, PG) / PG), at = 0; runs = NULL; nrun = 0;
-    while (at < want) { if (!c) { kfree(runs); return false; } u64 s = ft.data + (u64)(c - 2) * ft.spc; if (nrun && runs[nrun - 1].sec + (u64)runs[nrun - 1].n * 8 == s) runs[nrun - 1].n += per; else { if (nrun == cap) runs = krealloc(runs, (cap = cap ? cap * 2 : 64) * sizeof *runs); runs[nrun++] = (Run){ at, per, s }; } at += per; c = f_next(c); }
+    if (!pieces(c, z, &runs, &nrun)) return false;
+    /* what people do on this stick */
+    u32 dz, d = f_long(root, "krox-data.img", &dz); if (d && dz >= 64u << 20 && !(dz % PG) && pieces(d, dz, &druns, &ndrun) && rd(druns[0].sec) && *(u16 *)(page1 + 1024 + 56) == 0xef53 && !memcmp(page1 + 1024 + 120, "KROXDISK", 9)) { part_lo = 1; part_n = dz / PG; disk_ours = true; }
     return true;
 }
 static bool fat(const u8 *head) {
@@ -102,7 +128,7 @@ static bool fat(const u8 *head) {
     return false;
 }
 bool usb_more(u32 ms), usb_next_controller(void); void usb_say(void);
-static bool sticks_(const u8 *head) { for (int i = 0; (i = usb_disk_next(i));) { go = us_go; done = us_done; nreq = 1; kind = "USB stick"; if (fat(head) || holds(head)) { irq = 99; /* usb.c tells us */ part_n = 0; return true; } } return false; }
+static bool sticks_(const u8 *head) { for (int i = 0; (i = usb_disk_next(i));) { go = us_go; done = us_done; nreq = 1; kind = "USB stick"; part_n = 0; if (fat(head)) { irq = 99; /* usb.c tells us */ return true; } if (holds(head)) { irq = 99; part_n = 0; return true; } } return false; }
 static bool sticks(const u8 *head) { usb_start(); do { if (sticks_(head)) return true; kprintf("USB: waiting for the stick\n"); while (usb_more(6000)) if (sticks_(head)) return true; usb_say(); } while (usb_next_controller()); return false; }
 void disk_usb(void);
 static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
@@ -142,7 +168,7 @@ static u64 ram_page(u64 no) { u32 a = 0, b = npiece - 1; while (a < b) { u32 m =
 void img_init(const u8 *img, u64 len, u64 total) {
     wq_init(&dq); if (len >= total) { if (!npiece) img_part(V2P(img), len); ram = true; return; } if (npiece) panic("The system did not come into memory whole (%lu of %lu MB).", len >> 20, total >> 20);
     if (!scan(0, 0, img) && !sticks(img)) panic("The KroxOS disc was not found on this machine. Start again and choose the Krox entry that says \"from RAM\".");
-    memset(rq, 0, sizeof rq); npg = total / PG; cache = kzalloc(npg * 4); kprintf("System disc: %s, read only%s\n", kind, nrun ? ", a file on FAT32" : "");
+    memset(rq, 0, sizeof rq); npg = total / PG; cache = kzalloc(npg * 4); kprintf("System disc: %s, read only%s%s\n", kind, nrun ? ", a file on FAT32" : "", ndrun && part_n ? "; what you do is kept" : "");
 }
 bool img_in_ram(void) { return ram; }
 /* Files that lie elsewhere on the disc page by page get numbers behind those of the image (slots): where[] says which page of the
@@ -150,7 +176,7 @@ bool img_in_ram(void) { return ram; }
 enum { CH = 4096 }; static u32 *xc[16384], *xw[16384]; static u64 nslot;
 static inline u32 *at_(u64 no) { return no < npg ? &cache[no] : &xc[(no - npg) / CH][(no - npg) % CH]; }
 static inline u32 where(u64 no) { return no < npg ? 1 : xw[(no - npg) / CH][(no - npg) % CH]; }
-static inline bool next_to(u64 a, u64 b) { return (b < npg && (!nrun || run_of(a) == run_of(b))) || (a >= npg && where(a) && where(a) + 1 == where(b)); }
+static inline bool next_to(u64 a, u64 b) { return (b < npg && (!nrun || run_of(a) == run_of(b))) || (a >= npg && where(a) && where(a) + 1 == where(b) && (!ndrun || drun(where(a) - part_lo) == drun(where(b) - part_lo))); }
 u64 img_slots(u64 n) { if (ram || !n || nslot + n > NEL(xc) * CH) return 0; u64 a = nslot; nslot += n; for (u64 i = a / CH; i <= (nslot - 1) / CH; i++) if (!xc[i]) { xc[i] = kzalloc(CH * 4); xw[i] = kzalloc(CH * 4); } return npg + a; }
 void img_place(u64 no, u32 page) { xw[(no - npg) / CH][(no - npg) % CH] = page; }
 bool img_sys(u64 no) { return no && no < npg; }
@@ -159,6 +185,7 @@ bool img_has(u64 no) { return ram || (*at_(no) && *at_(no) != COMING); }
 /* Takes in what the disc has finished. */
 static void reap(void) {
     bool any = false;
+    if (own_hw) { int r = done(0); if (!r) return; if (r < 0 && own_q.op != 4 && ++own_bad < 6) { us_send(&own_q); return; } own_hw = false; own_q.st = r; wq_wake(&dq); return; }
     for (int k = 0; k < nreq; k++) {
         Req *q = &rq[k]; if (!q->busy || q->st) continue;
         int r = done(k); if (!r) continue;
@@ -174,9 +201,9 @@ void disk_irq(int n) { if (n != irq) return; if (vb.io && go == vb_go) (void)inb
 /* Asks for page no, with its neighbours in [lo, hi). false: all requests are taken. */
 static bool ask(u64 no, u64 lo, u64 hi) {
     if (no >= npg && !where(no)) { *at_(no) = (u32)(pallocz() / PG); img_cached++; return true; }
-    int k = 0; while (k < nreq && rq[k].busy) k++; if (k == nreq) return false;
+    if (own_hw) return false; int k = 0; while (k < nreq && rq[k].busy) k++; if (k == nreq) return false;
     u64 a = MAX(lo, DOWN(no, AHEAD)), e = MIN(hi, DOWN(no, AHEAD) + AHEAD), s = no, t = no + 1; while (s > a && !*at_(s - 1) && next_to(s - 1, s)) s--; while (t < e && !*at_(t) && next_to(t - 1, t)) t++;
-    u64 at = 0; if (nrun && no < npg) { Run *r = run_of(s); at = r->sec + (s - r->pg) * 8; }
+    u64 at = 0; if (nrun && no < npg) { Run *r = run_of(s); at = r->sec + (s - r->pg) * 8; } else if (ndrun && no >= npg) { Run *r = drun(where(s) - part_lo); at = r->sec + (where(s) - part_lo - r->pg) * 8; }
     Req *q = &rq[k]; *q = (Req){ .busy = true, .sec = at, .no = s, .n = (u32)(t - s), .lba = no < npg ? img_lba + (u32)(s * 2) : where(s) * 2 }; if (cur && cur->p) cur->p->dbytes += q->n * PG; for (u32 i = 0; i < q->n; i++) { q->pg[i] = palloc(); *at_(s + i) = COMING; } go(k); return true;
 }
 /* Brings a page in and lets others run meanwhile. The caller holds what it goes on with. */
@@ -186,14 +213,27 @@ void img_fetch(u64 no, u64 lo, u64 hi) {
 /* The frame of a page. When it is not here, the disc is waited for on the spot. */
 u64 img_page(u64 no, u64 lo, u64 hi) {
     if (ram) return ram_page(no);
-    for (u64 e = now_ns() + 30 * SEC; !img_has(no); rest()) { if (!*at_(no)) ask(no, lo, hi); reap(); if (now_ns() > e) { extern void usb_stuck(void); usb_stuck(); panic("The KroxOS disc stopped answering (page %lu). Is it still there?", no); } }
+    for (u64 e = now_ns() + 30 * SEC; !img_has(no); rest()) { if (!*at_(no)) ask(no, lo, hi); reap(); if (own_hw) e = now_ns() + 30 * SEC; /* something is being written first */ if (now_ns() > e) { extern void usb_stuck(void); usb_stuck(); panic("The KroxOS disc stopped answering (page %lu). Is it still there?", no); } }
     return (u64)*at_(no) * PG;
 }
 /* Drops up to n pages that no program has mapped. */
 void img_drop(u64 n) { for (u64 i = 0, all = npg + nslot; i < all && n; i++) { hand = hand + 1 < all ? hand + 1 : 0; u32 *c = at_(hand), f = *c; if (f && f != COMING && pcount((u64)f * PG) == 1) { *c = 0; img_cached--; pput((u64)f * PG); n--; } } }
 /* Straight to the disc, for store.c: op 0 read, 1 write, 4 what was written before lasts from now on. The caller sleeps until it is
    done. Half of the requests always stay free for reading, which may have to wait on the spot. */
+static int stick_raw(int op, u64 page, const u64 *pg, u32 n) {
+    static bool taken, nolast; if (!part_n || n > AHEAD || (op != 4 && (page < part_lo || page + n > part_lo + part_n)) || (op && !disk_ours)) return -EIO; if (op == 4 && nolast) return 0; int e = 0;
+    while (taken) wq_sleep(&dq, now_ns() + 20000000, false);
+    taken = true; for (u32 i = 0; (i < n || op == 4) && !e;) {
+        u64 sec = 0; u32 k = n - i; if (op != 4) { u64 p = page - part_lo + i; Run *r = drun(p); u64 in = p - r->pg; if (in >= r->n) { e = -EIO; break; } k = (u32)MIN((u64)k, r->n - in); sec = r->sec + in * 8; }
+        while (own_hw || rq[0].busy) { wq_sleep(&dq, now_ns() + 20000000, false); reap(); }
+        own_q = (Req){ .busy = true, .op = (u8)op, .sec = sec, .n = k }; for (u32 j = 0; j < k && op != 4; j++) own_q.pg[j] = pg[i + j]; own_bad = 0; own_hw = true; us_send(&own_q);
+        while (!own_q.st) { wq_sleep(&dq, now_ns() + 50000000, false); if (!own_q.st) reap(); }
+        int r = own_q.st; own_q.busy = false; own_q.st = 0; if (op == 4) { if (r < 0) nolast = true; /* it does not know this order: it writes at once */ break; } if (r < 0) e = -EIO; i += k;
+    }
+    taken = false; wq_wake(&dq); return e;
+}
 int disk_raw(int op, u64 page, const u64 *pg, u32 n) {
+    if (go == us_go) return stick_raw(op, page, pg, n);
     static int out; if (!part_n || go != vb_go || n > AHEAD || (op != 4 && (page < part_lo || page + n > part_lo + part_n)) || (op && !disk_ours)) return -EIO; if (op == 4 && !vb.keep) return 0;
     int k; for (;;) { for (k = 0; k < nreq && rq[k].busy; k++) {} if (k < nreq && out < nreq / 2) break; wq_sleep(&dq, now_ns() + 20000000, false); reap(); }
     Req *q = &rq[k]; *q = (Req){ .busy = true, .raw = true, .op = (u8)op, .lba = op == 4 ? 0 : (u32)(page * 2), .n = n }; for (u32 i = 0; i < n; i++) q->pg[i] = pg[i]; out++; go(k);
