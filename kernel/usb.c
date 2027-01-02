@@ -8,7 +8,7 @@ typedef struct { u16 off; u8 size, rid, kind; u16 n, use; bool sgn; i32 lo, hi; 
 typedef struct { u8 id; bool on, hub, ids; Ring r; u8 *buf; u32 mps; Fld f[NFLD]; int nf; u8 down[32]; u16 media; } Ep;
 typedef struct Dev { bool used, gone; u8 slot, speed, rootport, depth, port, hubports; u32 route; struct Dev *up; u8 ttslot, ttport; Ring e0; u64 ctx, in; Ep ep[NEPS]; int nep; u16 vid, pid; u8 cls; u32 kids; bool msd; u8 net; /* 1 RNDIS, 2 CDC ethernet */ u8 bi, bo; u32 bm; Ring ri, ro; } Dev;
 u32 usb_pci; static Dev dev[NDEV + 1]; static u8 *cap; static volatile u32 *op, *db; static volatile u32 *ir; static u64 *dcbaa; static Ring cr; static Trb *er; static u32 ei, ecy = 1, csz, nports; static int irq = -1; static bool live, busy;
-static volatile u32 cmd_code, cmd_slot, ctl_code, ctl_left; static u8 ctl_slot; static u64 portmask[4]; static u8 *cb; static u32 hubwork, cfg0;
+static volatile u32 cmd_code, cmd_slot, ctl_code, ctl_left; static u64 ctl_end, sd_end, cmd_end; /* the last record of the order that is waited for: real controllers tell of each step at its own time */ static u8 ctl_slot; static u64 portmask[4]; static u8 *cb; static u32 hubwork, cfg0;
 static void pr_w(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); } static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
 static void nap(u32 ms) { u64 e = rdtsc() + tsc_khz * ms; while (rdtsc() < e) __asm__ volatile("pause"); }
 static void ring_new(Ring *r) { if (!r->t) r->t = P2V(pallocz()); else memset(r->t, 0, PG); r->i = 0; r->cy = 1; }
@@ -76,24 +76,37 @@ void usb_net_send(u8 *f, u32 n) {
     else { if (n < 60) { memset(f + n, 0, 60 - n); n = 60; } bool z = !(n % nd->bm); push(&nd->ro, V2P(f), n, 1u << 10 | (z ? 0 : 1 << 5)); if (z) push(&nd->ro, 0, 0, 1u << 10 | 1 << 5); }
 }
 static Dev *sd; static volatile int sd_ev; static bool sd_data; static u8 *slip;      /* the stick we read from; what its last order came to; its data is still on the way */
-static void sd_slip(void) { push(&sd->ri, V2P(slip) + 64, 13, 1u << 10 | 1 << 5); ding(sd->slot, sd->bi); }
+static void sd_slip(void) { sd_end = V2P(&sd->ri.t[sd->ri.i]); push(&sd->ri, V2P(slip) + 64, 13, 1u << 10 | 1 << 5); ding(sd->slot, sd->bi); }
 static void ask(Dev *d, Ep *e) { push(&e->r, V2P(e->buf), MIN(e->mps, (u32)RBUF), 1u << 10 | 1 << 5 | 1 << 2); ding(d->slot, e->id); }
+#ifdef USB_SLOW     /* the data of an answer is seen only when its event, or a later one of the same order, has been read */
+static u8 *late; static u64 late_at; static u32 late_n;
+#endif
 static void events(void) {
     bool any = false; while ((*(volatile u32 *)&er[ei].c & 1) == ecy) {
-        __asm__ volatile("" ::: "memory"); Trb t = er[ei]; if (++ei == RN) { ei = 0; ecy ^= 1; } any = true; u32 ty = t.c >> 10 & 63, slot = t.c >> 24, code = t.s >> 24;
-        if (ty == 33) { cmd_slot = slot; cmd_code = code; }
+#ifdef USB_SLOW     /* for tests: every event comes alone, a moment after the one before, as real controllers do */
+        static u64 hold; if (!ctl_code && rdtsc() < hold) break; /* while an answer is waited for; later a put-off event would have no interrupt */ hold = rdtsc() + tsc_khz / 5;
+#endif
+        __asm__ volatile("" ::: "memory"); Trb t = er[ei]; if (++ei == RN) { ei = 0; ecy ^= 1; } any = true;
+#ifdef USB_SLOW
+        if (late_n && (t.p == late_at || t.p == late_at + 16)) { memcpy(cb, late, late_n); late_n = 0; }
+#endif
+         u32 ty = t.c >> 10 & 63, slot = t.c >> 24, code = t.s >> 24;
+        if (ty == 33) { if (t.p == cmd_end) { cmd_slot = slot; cmd_code = code; } }
         else if (ty == 34) { u32 p = (u32)t.p >> 24; portmask[p / 64] |= 1ul << p % 64; }
-        else if (ty == 32 && slot && slot <= NDEV) { u32 id = t.c >> 16 & 31; if (id == 1) { if (slot == ctl_slot) { if (code == 13) ctl_left = t.s & 0xffffff; else ctl_code = code; } continue; }
-            Dev *d = &dev[slot]; if (d->msd && (id == d->bi || id == d->bo)) { if (d == sd) { if (code != 1 && code != 13) sd_ev = -1; else if (sd_data) { sd_data = false; sd_slip(); } else if (id == d->bi) sd_ev = 1; } continue; } if (d->net && (id == d->bi || id == d->bo)) { if (d == nd) { if (id == d->bo) { if (!(t.s & 0xffffff) || code != 1) net_usb_sent(); } else if (code == 1 || code == 13) nd_in(PG - MIN(t.s & 0xffffff, (u32)PG)); else nd = NULL; nd_any = true; } continue; }
+        else if (ty == 32 && slot && slot <= NDEV) { u32 id = t.c >> 16 & 31; if (id == 1) { if (slot == ctl_slot) { if (code == 13) ctl_left = t.s & 0xffffff; else if (code != 1 || t.p == ctl_end) ctl_code = code; } continue; }
+            Dev *d = &dev[slot]; if (d->msd && (id == d->bi || id == d->bo)) { if (d == sd) { if (code != 1 && code != 13) sd_ev = -1; else if (sd_data) { sd_data = false; sd_slip(); } else if (t.p == sd_end) sd_ev = 1; } continue; } if (d->net && (id == d->bi || id == d->bo)) { if (d == nd) { if (id == d->bo) { if (!(t.s & 0xffffff) || code != 1) net_usb_sent(); } else if (code == 1 || code == 13) nd_in(PG - MIN(t.s & 0xffffff, (u32)PG)); else nd = NULL; nd_any = true; } continue; }
             for (int i = 0; i < d->nep; i++) { Ep *e = &d->ep[i]; if (e->id != id || !e->on) continue; u32 max = MIN(e->mps, (u32)RBUF), left = t.s & 0xffffff;
                 if (code == 1 || code == 13) { if (e->hub) hubwork |= 1u << slot % 32; else hid_report(e, e->buf, max - MIN(left, max)); ask(d, e); } else e->on = false; } }      /* unplugged, or broken: the port says the rest */
     }
     if (any) { *(volatile u64 *)(ir + 6) = V2P(&er[ei]) | 8; }
 }
-static u32 cmd(u64 p, u32 s, u32 c) { cmd_code = 0; push(&cr, p, s, c); ding(0, 0); u64 e = rdtsc() + tsc_khz * 1000; while (!cmd_code && rdtsc() < e) { events(); __asm__ volatile("pause"); } return cmd_code; }
+static u32 cmd(u64 p, u32 s, u32 c) { cmd_code = 0; cmd_end = V2P(&cr.t[cr.i]); push(&cr, p, s, c); ding(0, 0); u64 e = rdtsc() + tsc_khz * 1000; while (!cmd_code && rdtsc() < e) { events(); __asm__ volatile("pause"); } return cmd_code; }
 static int ctl(Dev *d, u32 type, u32 req, u32 val, u32 idx, u32 len) {          /* the answer, or what is sent, is in cb; -1, or how much came */
     ctl_slot = d->slot; ctl_code = ctl_left = 0; push(&d->e0, type | req << 8 | val << 16 | (u64)(idx | len << 16) << 32, 8, 2u << 10 | 1 << 6 | (len ? type & 0x80 ? 3u : 2u : 0u) << 16);
-    if (len) push(&d->e0, V2P(cb), len, 3u << 10 | 1 << 2 | (type & 0x80 ? 1u : 0u) << 16 | (type & 0x80 ? 1 << 5 : 0)); push(&d->e0, 0, 0, 4u << 10 | 1 << 5 | (len && type & 0x80 ? 0u : 1u) << 16); ding(d->slot, 1);
+#ifdef USB_SLOW
+    if (!late) late = P2V(pallocz()); late_n = 0; if (len && type & 0x80) { late_n = len; late_at = V2P(&d->e0.t[d->e0.i]); memcpy(late, cb, len); } u8 *cb0 = cb; u8 *cb = late_n ? late : cb0;
+#endif
+    if (len) push(&d->e0, V2P(cb), len, 3u << 10 | 1 << 2 | (type & 0x80 ? 1u : 0u) << 16); ctl_end = V2P(&d->e0.t[d->e0.i]); push(&d->e0, 0, 0, 4u << 10 | 1 << 5 | (len && type & 0x80 ? 0u : 1u) << 16); ding(d->slot, 1);
     u64 e = rdtsc() + tsc_khz * 500; while (events(), !ctl_code) { if (rdtsc() > e) return -1; __asm__ volatile("pause"); }
     if (ctl_code == 1) return (int)(len - MIN(ctl_left, len));
     if (ctl_code == 6) { cmd(0, 0, 14u << 10 | 1 << 16 | (u32)d->slot << 24); ring_new(&d->e0); cmd(V2P(d->e0.t) | 1, 0, 16u << 10 | 1 << 16 | (u32)d->slot << 24); }       /* it said no; that is an answer */
@@ -172,10 +185,11 @@ static void hub_look(Dev *h) {
 enum { KEEP = 1 << 9 | 3 << 14 | 7 << 25, CHG = 0x7f << 17 };
 /* Every device is reset first, also one that the BIOS has used: it forgets the number the BIOS gave it. */
 static bool port_reset(u32 n, bool warm) { u32 v = PORT(n); PORT(n) = (v & KEEP) | (warm ? 1u << 31 : 16); u64 e = rdtsc() + tsc_khz * 500; while (!((v = PORT(n)) & 1 << 21) && rdtsc() < e) __asm__ volatile("pause"); nap(20); v = PORT(n); PORT(n) = (v & KEEP) | (v & CHG); nap(10); return (PORT(n) & 3) == 3; }
+static u8 tired[256];
 static void port_look(u32 n) {
     u32 v = PORT(n); PORT(n) = (v & KEEP) | (v & CHG); Dev *d = NULL; for (int i = 1; i <= NDEV; i++) if (dev[i].used && !dev[i].up && dev[i].rootport == n) d = &dev[i];
-    if (d && (!(v & 1) || v & 1 << 17)) { detach(d); d = NULL; } if (d || !(v & 1)) return;
-    nap(100); for (int i = 0; i < 4; i++) { if (port_reset(n, false) && attach(NULL, n, PORT(n) >> 10 & 15)) return; v = PORT(n); if (!(v & 1)) return; nap(100); } kprintf("USB: port %u did not answer well (%x)\n", n, PORT(n));
+    if (d && (!(v & 1) || v & 1 << 17)) { detach(d); d = NULL; } if (!(v & 1)) tired[n] = 0; if (d || !(v & 1) || tired[n] >= 3) return;
+    nap(100); for (int i = 0; i < 4; i++) { if (port_reset(n, false) && attach(NULL, n, PORT(n) >> 10 & 15)) { tired[n] = 0; return; } v = PORT(n); if (!(v & 1)) return; nap(100); } tired[n]++; kprintf("USB: port %u did not answer well (%x)\n", n, PORT(n));
 }
 static void work(void) {
     if (busy) return; busy = true; op[1] = 8 | 16; ir[0] |= 1; events();
@@ -238,7 +252,7 @@ bool usb_more(u32 ms); bool usb_more(u32 ms) {
         work(); now = 0; for (int i = 1; i <= NDEV; i++) now += dev[i].used; if (now > had) return true; } return false;
 }
 /* A machine may have several controllers; ours is one at a time. */
-bool usb_next_controller(void); bool usb_next_controller(void) { if (!usb_pci) return false; int from = nth; seen = 0; want = from + 1; live = false; op[0] &= ~1u; nap(20); pr_w(usb_pci, 4, pr(usb_pci, 4) & 0xfffb); sd = nd = NULL; memset(dev, 0, sizeof dev); memset(portmask, 0, sizeof portmask); hubwork = 0; u32 was = usb_pci; if (!find(0, 0)) { usb_pci = was; return false; } nth = want; kprintf("USB: looking at controller %d\n", nth + 1); ports_on(); return true; }
+bool usb_next_controller(void); bool usb_next_controller(void) { if (!usb_pci) return false; int from = nth; seen = 0; want = from + 1; live = false; op[0] &= ~1u; nap(20); pr_w(usb_pci, 4, pr(usb_pci, 4) & 0xfffb); sd = nd = NULL; memset(dev, 0, sizeof dev); memset(portmask, 0, sizeof portmask); memset(tired, 0, sizeof tired); hubwork = 0; u32 was = usb_pci; if (!find(0, 0)) { usb_pci = was; return false; } nth = want; kprintf("USB: looking at controller %d\n", nth + 1); ports_on(); return true; }
 void usb_say(void); void usb_say(void) { if (!usb_pci) { kprintf("USB: no controller\n"); return; } kprintf("USB: controller %x:%x, %u ports:", pr(usb_pci, 0) & 0xffff, pr(usb_pci, 0) >> 16, nports); if (live) for (u32 n = 1; n <= nports; n++) kprintf(" %u:%x", n, PORT(n)); kprintf("\n"); for (int i = 1; i <= NDEV; i++) if (dev[i].used) kprintf("  port %u%s speed %u %x:%x class %u%s\n", dev[i].port, dev[i].up ? " of a hub" : "", dev[i].speed, dev[i].vid, dev[i].pid, dev[i].cls, dev[i].msd ? " stick" : ""); }
 void usb_start(void); void usb_init(void) { mkgen("/proc/krox-usb", g_usb); usb_start(); }
 void usb_start(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "usbcfg=", 7)) cfg0 = (u32)(o[7] - '0'); static bool once; if (once) return; once = true; if (!find(0, 0)) return; ports_on(); }
