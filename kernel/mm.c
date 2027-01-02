@@ -15,6 +15,7 @@ typedef struct { u32 type, size; } Tag;
 typedef struct { u64 a, len; u32 type, z; } Range;
 static u64 *step(u64 *t, u64 i, u64 fl) { if (!(t[i] & 1)) t[i] = pallocz() | fl; return P2V(t[i] & 0x000ffffffffff000ul); }
 
+static u64 above[32][2]; static u32 nabove; bool ram_has(u64 at, u64 len); bool ram_has(u64 at, u64 len) { for (u32 i = 0; i < nabove; i++) if (at < above[i][1] && at + len > above[i][0]) return true; return nabove == 32; }      /* above 4 GB, is this spoken for? */
 void pmm_init(u64 mb) {
     Range *r = NULL; u32 nr = 0, es = 0; u64 top = 0, keep = V2P(PHYS) + UP((u64)_end - KBASE, PG); static u64 mods[72][2]; int nm = 0;
     for (Tag *t = P2V(mb + 8); t->type; t = (Tag *)((u8 *)t + UP(t->size, 8))) {
@@ -24,6 +25,7 @@ void pmm_init(u64 mb) {
     mods[nm][0] = DOWN(mb, PG); mods[nm++][1] = UP(mb + *(u32 *)P2V(mb), PG);
 #define R(i) ((Range *)((u8 *)r + (i) * es))
     for (u32 i = 0; i < nr; i++) if (R(i)->type == 1) top = MAX(top, R(i)->a + R(i)->len);
+    for (u32 i = 0; i < nr && nabove < 32; i++) if (R(i)->a + R(i)->len > 1ul << 32) { above[nabove][0] = R(i)->a; above[nabove++][1] = R(i)->a + R(i)->len; }
     nframes = top / PG;
     /* the tables go into the first hole below 4 GB that is large enough */
     u64 need = UP(nframes * 2, PG), at = 0;
