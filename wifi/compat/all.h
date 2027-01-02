@@ -139,7 +139,7 @@ static inline u64 div_u64(u64 a, u32 b) { return a / b; } static inline s64 div_
 #define be32_to_cpu(x) __builtin_bswap32((u32)(x))
 #define htons cpu_to_be16
 #define ntohs be16_to_cpu
-static inline u16 get_unaligned_le16(const void *p) { u16 v; memcpy(&v, p, 2); return v; } static inline u32 get_unaligned_le32(const void *p) { u32 v; memcpy(&v, p, 4); return v; }
+static inline u16 get_unaligned_le16(const void *p) { u16 v; memcpy(&v, p, 2); return v; } static inline u32 get_unaligned_be32(const void *p) { const u8 *b = p; return (u32)b[0] << 24 | (u32)b[1] << 16 | (u32)b[2] << 8 | b[3]; } static inline u32 get_unaligned_le32(const void *p) { u32 v; memcpy(&v, p, 4); return v; }
 static inline void put_unaligned_le16(u16 v, void *p) { memcpy(p, &v, 2); } static inline void put_unaligned_le32(u32 v, void *p) { memcpy(p, &v, 4); }
 static inline u32 le32_to_cpup(const __le32 *p) { return *p; } static inline u16 le16_to_cpup(const __le16 *p) { return *p; } static inline void le16_add_cpu(__le16 *p, u16 v) { *p = (u16)(*p + v); }
 /* fields of registers */
