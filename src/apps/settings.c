@@ -58,6 +58,8 @@ static void got_vol(gboolean ok, const char *o, gpointer u) {
     gtk_label_set_text(GTK_LABEL(vol_note), v ? "You can also scroll on the sound part of the bar." : "No speakers or headphones were found."); quiet = FALSE;
 }
 static void on_vol(GtkRange *r, gpointer u) { (void)u; if (quiet) return; char *t = g_strdup_printf("%d%%", (int)gtk_range_get_value(r)); RUN(NULL, NULL, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", t); g_free(t); }
+static void tone_end(gboolean ok, const char *o, gpointer u) { (void)o; (void)u; if (!ok) gtk_label_set_text(GTK_LABEL(vol_note), "The sound could not be played."); }
+static void on_tone(GtkWidget *w, gpointer u) { (void)w; (void)u; RUN(tone_end, NULL, "krox-tone"); }
 static void on_mute(GtkToggleButton *b, gpointer u) { (void)u; if (!quiet) RUN(NULL, NULL, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", gtk_toggle_button_get_active(b) ? "1" : "0"); }
 
 /* wifi */
@@ -208,7 +210,7 @@ int main(int argc, char **argv) {
     GtkWidget *h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0), *b, *w, *g; stack = gtk_stack_new();
     look_page(page("look", "Look")); page_later("windows", "Windows", windows_page);
     b = page("screen", "Screen"); gtk_box_pack_start(GTK_BOX(b), text("Size", "muted"), FALSE, FALSE, 0); modes = gtk_combo_box_text_new(); gtk_widget_set_halign(modes, GTK_ALIGN_START); gtk_box_pack_start(GTK_BOX(b), modes, FALSE, FALSE, 0); g_signal_connect(modes, "changed", G_CALLBACK(on_mode), NULL);
-    b = page("sound", "Sound"); gtk_box_pack_start(GTK_BOX(b), text("Volume", "muted"), FALSE, FALSE, 0); vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1); gtk_box_pack_start(GTK_BOX(b), vol, FALSE, FALSE, 0); mute = gtk_check_button_new_with_label("Mute"); gtk_box_pack_start(GTK_BOX(b), mute, FALSE, FALSE, 0); vol_note = text("", "muted"); gtk_box_pack_start(GTK_BOX(b), vol_note, FALSE, FALSE, 0);
+    b = page("sound", "Sound"); gtk_box_pack_start(GTK_BOX(b), text("Volume", "muted"), FALSE, FALSE, 0); vol = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1); gtk_box_pack_start(GTK_BOX(b), vol, FALSE, FALSE, 0); mute = gtk_check_button_new_with_label("Mute"); gtk_box_pack_start(GTK_BOX(b), mute, FALSE, FALSE, 0); gtk_box_pack_start(GTK_BOX(b), btn("Play three notes", G_CALLBACK(on_tone), NULL), FALSE, FALSE, 0); vol_note = text("", "muted"); gtk_box_pack_start(GTK_BOX(b), vol_note, FALSE, FALSE, 0);
     g_signal_connect(vol, "value-changed", G_CALLBACK(on_vol), NULL); g_signal_connect(mute, "toggled", G_CALLBACK(on_mute), NULL);
     g_object_set_data(G_OBJECT(vol), "box", b); sound_more();
     b = page("wifi", "Internet"); net_note = text("", NULL); gtk_box_pack_start(GTK_BOX(b), net_note, FALSE, FALSE, 0); wifi_note = text("", "muted"); gtk_box_pack_start(GTK_BOX(b), wifi_note, FALSE, FALSE, 0); w = gtk_scrolled_window_new(NULL, NULL); wifi_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8); gtk_widget_set_size_request(w, -1, 320); gtk_container_add(GTK_CONTAINER(w), wifi_list); gtk_box_pack_start(GTK_BOX(b), w, TRUE, TRUE, 0);

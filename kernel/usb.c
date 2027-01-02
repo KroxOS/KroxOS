@@ -78,7 +78,7 @@ void usb_net_send(u8 *f, u32 n) {
     if (!nd) { net_usb_sent(); return; } if (nd->net == 1) { f -= 44; u32 h[11] = { 1, n + 44, 36, n }; memcpy(f, h, 44); n += 44; if (!(n % nd->bm)) f[n++] = 0; push(&nd->ro, V2P(f), n, 1u << 10 | 1 << 5); }
     else { if (n < 60) { memset(f + n, 0, 60 - n); n = 60; } bool z = !(n % nd->bm); push(&nd->ro, V2P(f), n, 1u << 10 | (z ? 0 : 1 << 5)); if (z) push(&nd->ro, 0, 0, 1u << 10 | 1 << 5); }
 }
-static Dev *sd; static volatile int sd_ev; static bool sd_data; static u8 *slip;      /* the stick we read from; what its last order came to; its data is still on the way */
+static u64 sd_heard; static u32 sd_code, sd_n; static Dev *sd; static volatile int sd_ev; static bool sd_data; static u8 *slip;      /* the stick we read from; what its last order came to; its data is still on the way */
 static void sd_slip(void) { sd_end = V2P(&sd->ri.t[sd->ri.i]); push(&sd->ri, V2P(slip) + 64, 13, 1u << 10 | 1 << 5); ding(sd->slot, sd->bi); }
 static void ask(Dev *d, Ep *e) { push(&e->r, V2P(e->buf), MIN(e->mps, (u32)RBUF), 1u << 10 | 1 << 5 | 1 << 2); ding(d->slot, e->id); }
 #ifdef USB_SLOW     /* the data of an answer is seen only when its event, or a later one of the same order, has been read */
@@ -97,7 +97,7 @@ static void events(void) {
         if (ty == 33) { if (t.p == cmd_end) { cmd_slot = slot; cmd_code = code; } }
         else if (ty == 34) { u32 p = (u32)t.p >> 24; portmask[p / 64] |= 1ul << p % 64; }
         else if (ty == 32 && slot && slot <= NDEV) { u32 id = t.c >> 16 & 31; if (id == 1) { if (slot == ctl_slot) { if (code == 13) ctl_left = t.s & 0xffffff; else if (code != 1 || t.p == ctl_end) ctl_code = code; } continue; }
-            Dev *d = &dev[slot]; if (d->msd && (id == d->bi || id == d->bo)) { if (d == sd) { if (code != 1 && code != 13) sd_ev = -1; else if (sd_data) { sd_data = false; sd_slip(); } else if (t.p == sd_end) sd_ev = 1; } continue; } if (d->net && (id == d->bi || id == d->bo)) { if (d == nd) { if (id == d->bo) { if (!(t.s & 0xffffff) || code != 1) net_usb_sent(); } else if (code == 1 || code == 13) nd_in(PG - MIN(t.s & 0xffffff, (u32)PG)); else nd = NULL; nd_any = true; } continue; }
+            Dev *d = &dev[slot]; if (d->msd && (id == d->bi || id == d->bo)) { if (d == sd) { sd_heard = t.p; sd_code = code; sd_n++; if (code != 1 && code != 13) sd_ev = -1; else if (sd_data) { sd_data = false; sd_slip(); } else if (t.p == sd_end) sd_ev = 1; } continue; } if (d->net && (id == d->bi || id == d->bo)) { if (d == nd) { if (id == d->bo) { if (!(t.s & 0xffffff) || code != 1) net_usb_sent(); } else if (code == 1 || code == 13) nd_in(PG - MIN(t.s & 0xffffff, (u32)PG)); else nd = NULL; nd_any = true; } continue; }
             for (int i = 0; i < d->nep; i++) { Ep *e = &d->ep[i]; if (e->id != id || !e->on) continue; u32 max = MIN(e->mps, (u32)RBUF), left = t.s & 0xffffff;
                 if (code == 1 || code == 13) { if (e->hub) hubwork |= 1u << slot % 32; else hid_report(e, e->buf, max - MIN(left, max)); ask(d, e); } else e->on = false; } }      /* unplugged, or broken: the port says the rest */
     }
@@ -204,9 +204,9 @@ void usb_events(void) { if (!busy) events(); }
 void usb_irq(int n) { extern void disk_usb(void); if (live && (n < 0 || n == irq)) { work(); if (sd && sd_ev) disk_usb(); if (nd_any) { nd_any = false; net_usb_work(); } } }
 
 /* ---- sticks: orders of SCSI in an envelope, the data, and a slip that says how it went ---- */
-static u32 tag;
+static u32 tag; static u64 sd_by;      /* when we stop waiting for an answer */
 static void sd_send(const u8 *c, u32 cn, u32 len, bool in, const u64 *pg, u32 n) {
-    u8 *w = slip; memset(w, 0, 31); memcpy(w, "USBC", 4); tag++; memcpy(w + 4, &tag, 4); memcpy(w + 8, &len, 4); w[12] = in ? 0x80 : 0; w[14] = (u8)cn; memcpy(w + 15, c, cn); memset(slip + 64, 0, 16); sd_ev = 0;
+    sd_by = rdtsc() + tsc_khz * (c[0] == 0x28 ? 4000ul : 25000ul); u8 *w = slip; memset(w, 0, 31); memcpy(w, "USBC", 4); tag++; memcpy(w + 4, &tag, 4); memcpy(w + 8, &len, 4); w[12] = in ? 0x80 : 0; w[14] = (u8)cn; memcpy(w + 15, c, cn); memset(slip + 64, 0, 16); sd_ev = 0;
     push(&sd->ro, V2P(slip), 31, 1u << 10); Ring *r = in ? &sd->ri : &sd->ro; for (u32 i = 0; i < n; i++) { u32 k = MIN(len - i * (u32)PG, (u32)PG), left = (len - i * (u32)PG - k + sd->bm - 1) / sd->bm; push(r, pg[i], k | MIN(left, 31u) << 17, 1u << 10 | 1 << 2 | (i + 1 < n ? 1 << 4 : 1 << 5)); }
     sd_data = n; ding(sd->slot, sd->bo); if (!n) sd_slip(); else if (in) ding(sd->slot, sd->bi);      /* the slip is asked for when the data is here */
 }
@@ -214,7 +214,9 @@ static void sd_mend(void) {        /* after a failure both pipes start anew */
     if (!sd) return; Dev *d = sd; for (int i = 0; i < 2; i++) { u32 id = i ? d->bo : d->bi, w = id << 16 | (u32)d->slot << 24; cmd(0, 0, 15u << 10 | w); cmd(0, 0, 14u << 10 | w); } ctl(d, 0x21, 0xff, 0, 0, 0);
     for (int i = 0; i < 2 && sd; i++) { u32 id = i ? d->bo : d->bi, w = id << 16 | (u32)d->slot << 24; Ring *r = i ? &d->ro : &d->ri; ctl(d, 2, 1, 0, id / 2 | (id & 1 ? 0x80 : 0), 0); ring_new(r); cmd(V2P(r->t) | 1, 0, 16u << 10 | w); } sd_ev = 0;
 }
-int usb_disk_done(void) { events(); if (!sd) return -1; if (!sd_ev) return 0; if (sd_ev > 0 && !memcmp(slip + 64, "USBS", 4) && !memcmp(slip + 68, &tag, 4) && !slip[76]) return 1; sd_mend(); return -1; }
+/* When a stick falls silent: what it was asked and what it said last. */
+void usb_stuck(void); void usb_stuck(void) { if (!sd) { kprintf("USB: the stick is gone\n"); return; } u32 *i = P2V(sd->ctx + sd->bi * csz), *o = P2V(sd->ctx + sd->bo * csz); kprintf("USB: stick says %d, data %d, waits for %lx, heard %lx code %u, %u in all; pipes %x %x at %lx %lx, ours %lx %lx; controller %x, port %x, event %u %x %u\n", sd_ev, sd_data, sd_end, sd_heard, sd_code, sd_n, i[0] & 7, o[0] & 7, *(u64 *)(i + 2), *(u64 *)(o + 2), V2P(&sd->ri.t[sd->ri.i]), V2P(&sd->ro.t[sd->ro.i]), op[1], op[0x100 + (sd->rootport - 1) * 4], ei, er[ei].c, ecy); kprintf("USB: slip %x %x %x %x, order %u\n", ((u32 *)(slip + 64))[0], ((u32 *)(slip + 64))[1], ((u32 *)(slip + 64))[2], ((u32 *)(slip + 64))[3], tag); }
+int usb_disk_done(void) { events(); if (!sd) return -1; if (!sd_ev) { if (rdtsc() < sd_by) return 0; /* it fell silent: both pipes anew, and the same order once more */ kprintf("USB: the stick fell silent, asked again\n"); sd_mend(); return -1; } if (sd_ev > 0 && !memcmp(slip + 64, "USBS", 4) && !memcmp(slip + 68, &tag, 4) && !slip[76]) return 1; sd_mend(); return -1; }
 void usb_disk_go(int op, u64 sec, const u64 *pg, u32 n) {
     if (!sd) return; u32 k = n * 8; if (op == 4) { u8 c[10] = { 0x35 }; sd_send(c, 10, 0, false, NULL, 0); return; }
     u8 c[10] = { op ? 0x2a : 0x28, 0, (u8)(sec >> 24), (u8)(sec >> 16), (u8)(sec >> 8), (u8)sec, 0, (u8)(k >> 8), (u8)k, 0 }; sd_send(c, 10, n * (u32)PG, !op, pg, n);

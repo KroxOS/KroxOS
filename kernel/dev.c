@@ -222,9 +222,16 @@ void pointer_say(bool abs, i32 x, i32 y, i32 wheel_, u32 b); void pointer_say(bo
 }
 void input_init(void) {
     bool ps2 = inb(0x64) != 0xff;      /* computers without the old controller answer nothing but ones */
-    if (ps2) { ps2_wait(true); outb(0x64, 0xad); ps2_wait(true); outb(0x64, 0xa7); for (int i = 0; i < 64 && inb(0x64) & 1; i++) inb(0x60); /* what was typed in the start menu is no answer to us */ ps2_wait(true); outb(0x64, 0x20); u8 c = aux_get(); c = (u8)((c | 0x43) & ~0x30); ps2_wait(true); outb(0x64, 0x60); ps2_wait(true); outb(0x60, c); ps2_wait(true); outb(0x64, 0xae); ps2_wait(true); outb(0x60, 0xf4); /* the keyboard may not have been switched on yet */ if (ps2_wait(false)) inb(0x60); ps2_wait(true); outb(0x64, 0xa8); aux(0xf6); aux(0xf3); aux(200); aux(0xf3); aux(100); aux(0xf3); aux(80); aux(0xf2); wheel = aux_get() == 3; aux(0xf3); aux(100); }
+    bool mouse = false;
+    if (ps2) {
+        ps2_wait(true); outb(0x64, 0xad); ps2_wait(true); outb(0x64, 0xa7); for (int i = 0; i < 64 && inb(0x64) & 1; i++) inb(0x60);      /* what was typed in the start menu is no answer to us */
+        ps2_wait(true); outb(0x64, 0xa9); mouse = ps2_wait(false) && !inb(0x60);      /* laptops often have no second socket, and then the keyboard would hear what is meant for the mouse */
+        ps2_wait(true); outb(0x64, 0x20); u8 c = aux_get(); c = (u8)((c | 0x41) & ~0x10); c = (u8)(mouse ? (c | 2) & ~0x20 : (c & ~2) | 0x20); ps2_wait(true); outb(0x64, 0x60); ps2_wait(true); outb(0x60, c);
+        ps2_wait(true); outb(0x64, 0xae); ps2_wait(true); outb(0x60, 0xf4); if (ps2_wait(false)) inb(0x60);      /* nobody may have switched the keyboard on yet */
+        if (mouse) { ps2_wait(true); outb(0x64, 0xa8); aux(0xf6); aux(0xf3); aux(200); aux(0xf3); aux(100); aux(0xf3); aux(80); aux(0xf2); wheel = aux_get() == 3; aux(0xf3); aux(100); }
+    }
     u32 b = 0; if (vmcmd(10, 0, &b, 0, 0) != 0xffffffff && b == 0x564d5868) { vmcmd(41, 0x45414552, 0, 0, 0); if ((vmcmd(40, 0, 0, 0, 0) & 0xffff) > 0) { vmcmd(39, 1, 0, 0, 0); vmcmd(41, 0x53424152, 0, 0, 0); vmabs = true; } }
-    if (ps2) { aux(0xf4); for (int i = 0; i < 1000 && inb(0x64) & 1; i++) inb(0x60); extern void irq_input(void); irq_input(); }
+    if (ps2) { if (mouse) aux(0xf4); for (int i = 0; i < 1000 && inb(0x64) & 1; i++) inb(0x60); extern void irq_input(bool); irq_input(mouse); }
     idev[0].name = "Krox keyboard"; idev[1].abs |= vmabs; idev[1].name = idev[1].abs ? "Krox pointer" : "Krox mouse"; for (u16 i = 0; i < 2; i++) { li(&idev[i].cl); wq_init(&idev[i].wq); idev[i].id[0] = 0x11; idev[i].id[1] = 1; idev[i].id[2] = i + 1; char p[24]; snprintf(p, sizeof p, "/dev/input/event%d", i); mkdev(p, S_CHR | 0660, MKDEV(13, 64u + i), &in_ops)->arg = i; }
 }
 void dev_init(void) {
