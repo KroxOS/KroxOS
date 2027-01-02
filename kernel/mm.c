@@ -76,6 +76,12 @@ static u64 row(u32 n) {
 }
 u64 pcontig(u32 n) { u64 p = row(n); if (!p) panic("Out of memory in a row (%u pages)", n); return p; }
 
+/* The same from high up below 4 GB, where the memory of devices usually lies. */
+u64 pcontig_high(u32 n, u64 align); u64 pcontig_high(u32 n, u64 align) {
+    int best = -1; u64 at = 0; for (int i = 0; i < nrg; i++) { u64 e = MIN(rg[i].e, 1ul << 32); if (e < n * PG) continue; u64 a = DOWN(e - n * PG, align); if (a >= rg[i].a && a > at) { at = a; best = i; } } if (best < 0) return pcontig(n);
+    for (u64 p = at + n * PG; p < rg[best].e; p += PG) give(p); rg[best].e = at; for (u32 k = 0; k < n; k++) refs[at / PG + k] = 1; mem_free -= n; return at;
+}
+
 /* ---- who a frame counts for ---- */
 bool mm_owners(void) { if (own) return true; u32 n = (u32)(UP(nframes, PG) / PG); if (mem_free < n + 8192 && !mem_want(n + 8192)) return false; own = P2V(pcontig(n)); memset(own, 0, nframes); return true; }
 u64 owned(u64 p) { u8 id; if (own && p && (id = box_id()) && !own[p / PG]) { own[p / PG] = id; box_pay(1); } return p; }
