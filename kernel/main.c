@@ -122,6 +122,7 @@ void kmain(u32 mb) {
     const u8 *img = NULL, *img2 = NULL, *rsdp = NULL; u64 len = 0, len2 = 0; con_quiet = true;
     for (u32 *t = P2V((u64)mb + 8); t[0]; t = (u32 *)((u8 *)t + UP(t[1], 8))) {
         if (t[0] == 1) snprintf(cmdline, sizeof cmdline, "%s", (char *)(t + 2));
+        if (t[0] == 3 && !strcmp((char *)(t + 4), "part")) { u64 n = t[3] - t[2]; if (!img) img = P2V((u64)t[2]); img_part(t[2], n); len += n; continue; }      /* the system in pieces: GRUB need not find one large hole */
         if (t[0] == 3) { if (!img) { img = P2V((u64)t[2]); len = t[3] - t[2]; } else if (!img2) { img2 = P2V((u64)t[2]); len2 = t[3] - t[2]; } }
         if (t[0] == 15 || (t[0] == 14 && !rsdp)) rsdp = (u8 *)(t + 2);
         if (t[0] == 8) { u8 *b = (u8 *)t; fb.phys = *(u64 *)(t + 2); fb.pitch = t[4]; fb.w = t[5]; fb.h = t[6]; fb.bpp = b[28]; if (b[29] == 1) { fb.rp = b[32]; fb.gp = b[34]; fb.bp = b[36]; } else fb.phys = 0; }
