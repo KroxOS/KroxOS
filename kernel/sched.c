@@ -151,7 +151,7 @@ i64 do_clone(Regs *r, u64 fl, u64 sp, u64 ptid, u64 ctid, u64 tls, int sig) {
     if (!(fl & 0x100) ) { t->altsp = cur->altsp; t->altsz = cur->altsz; t->altfl = cur->altfl; }
     i32 id = t->tid; if (fl & 0x100000) PUT(ptid, id);
     if (fl & 0x200000) t->clear_tid = ctid;
-    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!mm_fault(t->p->mm, ctid, true, false, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
+    if (fl & 0x1000000) { if (fl & 0x100) PUT(ctid, id); else if (!(ctid & 3) && ctid < USER_END && !mm_fault(t->p->mm, ctid, true, false, false)) { u64 q = mm_phys(t->p->mm, ctid); if (q) *(i32 *)P2V(q) = id; } }
     bool vf = fl & 0x4000; if (vf) { t->vfork = cur; cur->vfwait = true; }
     t->state = T_RUN; enqueue(t, true); while (vf && cur->vfwait) { cur->state = T_SLEEP; cur->intr = false; schedule(); }
     return id;

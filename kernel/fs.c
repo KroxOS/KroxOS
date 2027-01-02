@@ -29,7 +29,7 @@ void dir_del(Dent *e) {
 }
 
 /* ---- bytes ---- */
-static bool fits(Node *n, u64 np) { if (np <= n->npages) return true; if (np > 1ul << 26) return false; u64 c = MAX(np, n->npages * 2); u64 *p = kmalloc(c * 8); if (n->pages) memcpy(p, n->pages, n->npages * 8); memset(p + n->npages, 0, (c - n->npages) * 8); kfree(n->pages); n->pages = p; n->npages = c; return true; }
+static bool fits(Node *n, u64 np) { if (np <= n->npages) return true; if (np > 1ul << 26) return false; u64 c = MIN(MAX(np, n->npages * 2), 1ul << 26); u64 *p = kmalloc_try(c * 8); if (!p) return false; if (n->pages) memcpy(p, n->pages, n->npages * 8); memset(p + n->npages, 0, (c - n->npages) * 8); kfree(n->pages); n->pages = p; n->npages = c; return true; }
 /* Page idx still comes from the image: its number there is base + idx. */
 bool node_img(Node *n, u64 i) { if (n->under && !(i < n->npages && n->pages[i]) && !(i * PG < n->usz && node_img(n->under, i))) return false; return n->base && i * PG < n->basesz && !(i < n->npages && n->pages[i]); }
 /* The frame that holds page idx: its own copy, or the page of the image. write: make a copy that may change. */
@@ -106,6 +106,7 @@ i64 walk(int dfd, const char *path, bool follow, Node **out, Node **dirp, char *
         Node *n; if (l == 1 && p[0] == '.') n = node_get(at); else if (l == 2 && p[0] == '.' && p[1] == '.') { Node *top = cur && cur->p->fs ? cur->p->fs->root : root; n = at == top || !at->parent ? at : at->parent; if (top->under) n = ghost_up(n, top); node_get(n); } else n = dir_find(at, p, l);
         if (!n) { if (!(fin && dirp && !out)) e = fin && dirp ? 0 : -ENOENT; if (fin && dirp && out) e = 0; break; }
         if ((n->mode & S_FMT) == S_LNK && (!fin || follow || slash)) {
+            if (cur && !n->gen && (at->mode & 01002) == 01002 && n->uid != cur->p->euid && n->uid != at->uid) { e = -EACCES; node_put(n); break; }      /* laid out in /tmp by somebody else, to lead us elsewhere */
             char gen[512]; const char *t = n->link; if (n->gen) { i64 k = n->gen(n, gen, 511); if (k < 0) { e = k; node_put(n); break; } gen[k] = 0; t = gen; }
             if (n->lookup) { Node *m = n->lookup(n, "", 0); if (m) { node_put(n); node_put(at); at = m; p = rest; if (fin) { if (dirp && *dirp) { node_put(*dirp); *dirp = NULL; } if (out) *out = node_get(at); break; } continue; } }
             if (++links > 40 || !t) { e = -ELOOP; node_put(n); break; }
@@ -163,7 +164,7 @@ void file_put(File *f) { if (--f->ref) return; epoll_forget(f); flock_drop(f); i
 File *fd_file(int fd) { Fdt *t = cur->p->fd; return fd >= 0 && fd < t->n ? t->f[fd] : NULL; }
 int fd_add(File *f, bool ce, int min) {
     Fdt *t = cur->p->fd; if ((u64)min >= cur->p->rl[7][0]) return -EINVAL; int i = MAX(min, t->low); while (i < t->n && t->f[i]) i++; if (min <= t->low) t->low = i; if ((u64)i >= cur->p->rl[7][0]) return -EMFILE;
-    if (i >= t->n) { int n = MAX(i + 1, MAX(16, t->n * 2)); File **a = kzalloc((size_t)n * 8); u8 *c = kzalloc((size_t)n); if (t->f) { memcpy(a, t->f, (size_t)t->n * 8); memcpy(c, t->cloexec, (size_t)t->n); kfree(t->f); kfree(t->cloexec); } t->f = a; t->cloexec = c; t->n = n; }
+    if (i >= t->n) { int n = MAX(i + 1, MAX(16, t->n * 2)); File **a = kmalloc_try((size_t)n * 8); u8 *c = kmalloc_try((size_t)n); if (!a || !c) { kfree(a); kfree(c); return -ENOMEM; } memset(a, 0, (size_t)n * 8); memset(c, 0, (size_t)n); if (t->f) { memcpy(a, t->f, (size_t)t->n * 8); memcpy(c, t->cloexec, (size_t)t->n); kfree(t->f); kfree(t->cloexec); } t->f = a; t->cloexec = c; t->n = n; }
     t->f[i] = f; t->cloexec[i] = ce; return i;
 }
 void posix_unlock(Node *, Proc *);
@@ -180,6 +181,7 @@ i64 file_open(int dfd, const char *path, u32 fl, u32 mode, File **out) {
         if (d) node_put(d);
     }
     if (!n) return -ENOENT;
+    if (fl & O_PATH) fl &= O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;      /* only a place, good for nothing that needs a permission */
     u32 t = n->mode & S_FMT; if (t == S_LNK && !(fl & O_PATH)) { node_put(n); return -ELOOP; }
     if (fl & O_DIRECTORY && t != S_DIR && (fl & O_TMPFILE) != O_TMPFILE) { node_put(n); return -ENOTDIR; }
     if (t == S_DIR && (fl & O_ACC || (cre && !(fl & O_PATH)))) { node_put(n); return -EISDIR; }
