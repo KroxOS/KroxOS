@@ -30,10 +30,12 @@ void wifi_channel(struct ieee80211_channel *c) { cfg80211_chandef_create(&hw0->c
 /* Elements of a question for networks: the rates, as 802.11 wants them. */
 static const u8 ie2[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24, 50, 4, 0x30, 0x48, 0x60, 0x6c }, ie5[] = { 1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };
 int wifi_scan(void) {
+    static Net was[128]; int nwas = nnet; memcpy(was, nets, sizeof was); bool on_ = wifi_on();
     static struct ieee80211_channel *ch[64]; static struct cfg80211_ssid any; static u8 all[64]; u32 n = 0; for (int b = 0; b < NUM_NL80211_BANDS; b++) { struct ieee80211_supported_band *s = hw0->wiphy->bands[b]; if (s && b != NL80211_BAND_6GHZ) for (int i = 0; i < s->n_channels && n < 64; i++) if (!(s->channels[i].flags & IEEE80211_CHAN_DISABLED)) ch[n++] = &s->channels[i]; }
     struct ieee80211_scan_request r = { 0 }; memcpy(all, ie2, sizeof ie2); memcpy(all + sizeof ie2, ie5, sizeof ie5); r.ies.ies[0] = ie2; r.ies.len[0] = sizeof ie2; r.ies.ies[1] = ie5; r.ies.len[1] = sizeof ie5; r.req.ssids = &any; r.req.n_ssids = 1; r.req.channels = ch; r.req.n_channels = n; r.req.ie = all; r.req.ie_len = 0; memcpy(r.req.mac_addr, vif->addr, 6); memset(r.req.bssid, 0xff, 6);
     nnet = 0; frames = beacons = 0; printf("searching on %u channels...\n", n); scanning = true; scan_aborted = false; int e = ops->hw_scan(hw0, vif, &r);
-    if (!e) { u64 end = now_us() + 15000000; while (scanning && now_us() < end) loop_once(now_us() + 2000); if (scanning) { fprintf(stderr, "the card did not say that it has finished\n"); ops->cancel_hw_scan(hw0, vif); e = -ETIMEDOUT; } else if (scan_aborted) { fprintf(stderr, "the search was broken off\n"); e = -EIO; } if (!e || frames) return nnet ? 0 : e; }
+    if (!e) { u64 end = now_us() + 15000000; while (scanning && now_us() < end) { loop_once(now_us() + 2000); wifi_step(); } if (scanning) { fprintf(stderr, "the card did not say that it has finished\n"); ops->cancel_hw_scan(hw0, vif); e = -ETIMEDOUT; } else if (scan_aborted) { fprintf(stderr, "the search was broken off\n"); e = -EIO; } if (!e || frames) return nnet ? 0 : e; }
+    if (on_) { memcpy(nets, was, sizeof was); nnet = nwas; return 0; }      /* not while we are connected: it would leave the channel */
     printf("searching channel by channel (%d)\n", e); ops->sw_scan_start(hw0, vif, vif->addr); unsigned fl = FIF_BCN_PRBRESP_PROMISC | FIF_ALLMULTI; ops->configure_filter(hw0, fl, &fl, 0); for (u32 i = 0; i < n; i++) { wifi_channel(ch[i]); u64 end = now_us() + 120000; while (now_us() < end) loop_once(end); } ops->sw_scan_complete(hw0, vif); scanning = false; return frames ? 0 : -EIO;
 }
 /* ---- up and down ---- */

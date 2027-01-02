@@ -80,6 +80,7 @@ static void trap_do(Regs *r) {
         eoi(n); rng_event((u32)n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { la_w(0xb0, 0); tick(r); if (user && resched) schedule(); return; }
+    if (n == 0x47) { extern void card_irq(void); la_w(0xb0, 0); rng_event(0x47); card_irq(); if (user && resched) schedule(); return; }
     if (n == 0x46) { extern void snd_irq(int); la_w(0xb0, 0); snd_irq(-2); if (user && resched) schedule(); return; }
     if (n == 0x44 || n == 0x45) { rng_event((u32)n); if (n == 0x44) kbd_irq(); else mouse_irq(); la_w(0xb0, 0); /* after the key is read: one that lasts would come twice */ if (user && resched) schedule(); return; }
     if (n == 0x41) { la_w(0xb0, 0); rng_event(0x41); usb_irq(-1); if (user && resched) schedule(); return; }
@@ -139,7 +140,7 @@ void kmain(u32 mb) {
     kprintf("\033[1;31mKrox\033[0m kernel 1.5, %lu MB of memory, processor at %lu MHz, screen %ux%u\n", mem_total / 256, tsc_khz / 1000, fb.w, fb.h);
     sched_init(); kprintf("starting the other processors\n");
     { char n[4] = ""; int k = NCPU; if (opt("cpus=", n, 4)) k = n[0] - '0' + (n[1] ? (n[0] - '0') * 9 + n[1] - '0' : 0); pat = rdmsr(0x277); if (la) { cpus[0].apic = x2 ? la_r(0x20) : la_r(0x20) >> 24; smp_init(k); } } guard_map(); rng_add(&boot_real, 8); kprintf("memory is guarded\n");
-    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); kprintf("files, keyboard\n"); input_init(); kprintf("USB\n"); { extern void usb_init(void); usb_init(); extern void i2c_init(void); i2c_init(); } kprintf("network, sound\n"); { extern void net_init(void), snd_init(void); net_init(); snd_init(); }
+    fs_init(img, len); if (img2) fs_over(img2, len2); ipc_init(); tty_init(); dev_init(); procfs_init(); kprintf("files, keyboard\n"); input_init(); kprintf("USB\n"); { extern void usb_init(void); usb_init(); extern void i2c_init(void); i2c_init(); } kprintf("network, sound\n"); { extern void net_init(void), snd_init(void); net_init(); snd_init(); extern void card_init(void); card_init(); }
     { char g[4] = ""; extern void guard_test(int); if (opt("guardtest=", g, 4)) guard_test(g[0] - '0'); }
     char init[128] = "/sbin/init"; opt("init=", init, sizeof init); { extern bool show_errs; char e[4] = ""; opt("errs=", e, 4); show_errs = e[0]; } opt("trace=", trace_name, 16);
     Thread *t = thread_new(NULL, 0);
