@@ -2,14 +2,14 @@
    that program. The driver is a program of its own: when it fails the system goes on. Only root may open this, as who commands a card commands the memory.
    Cards are taken by their number from a list; anything else is left alone. */
 #include "k.h"
-u64 pci_ecam(u32 bus); u64 pcontig_high(u32 n, u64 align);
+u64 pci_ecam(u32 bus); int dma_gates(char *b, size_t m); u64 pcontig_high(u32 n, u64 align);
 extern void map_regs(u64, u64); bool msi_to(u32 *dest); bool net_air_up(const u8 *mac); void net_air_down(void), net_air_in(u8 *p, u32 n); i64 net_air_out(u8 *p, size_t n); bool net_air_has(void);
 static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); } static void pw(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); }
 static u32 card, up, cid, msi_at, mode, link[4]; static const char *why = ""; static u64 bar, blen, mem; enum { MEM = 16 << 20 }; static File *own; static u32 irqs; static Wq wq; static bool netted;
 static const struct { u32 id; u8 bar; } known[] = { { 0xb85110ec, 2 } }; static u32 test_id; static int which(u32 id) { for (u32 i = 0; i < NEL(known); i++) if (known[i].id == id) return known[i].bar; return test_id && id == test_id ? 0 : -1; }
 static u32 cap(u32 at, u32 want) { if (pr(at, 4) >> 16 & 16) for (u32 p = pr(at, 0x34) & 0xfc, k = 0; p && k < 48; k++) { u32 w = pr(at, p); if ((w & 255) == want) return p; p = w >> 8 & 0xfc; } return 0; }
 static void look(u32 bus, int deep) { for (u32 d = 0; d < 32 && !card; d++) for (u32 fn = 0; fn < 8 && !card; fn++) { u32 at = 1u << 31 | bus << 16 | d << 11 | fn << 8, id = pr(at, 0); if (id == ~0u) { if (!fn) break; continue; } u32 hdr = pr(at, 12) >> 16 & 255; if (pr(at, 8) >> 16 == 0x604 && deep < 8) { u32 sub = pr(at, 0x18) >> 8 & 255; if (sub > bus) { look(sub, deep + 1); if (card && !up) up = at; } } if (which(id) >= 0) { card = at; cid = id; } if (!fn && !(hdr & 0x80)) break; } }
-static volatile u32 *ext; static void keep(void);
+static volatile u32 *ext; static void keep(void); static char gates[400];
 static void rest(u32 ms) { for (u64 e = now_ns() + ms * 1000000ul; now_ns() < e;) __asm__ volatile("pause"); }
 /* Both ends of the line must agree how long a packet may be: firmware leaves that undone for what it does not use itself, and a reset makes the card forget it.
    When the computer's end sends longer ones than the card takes, short orders still arrive and the card's own program, a megabyte, comes broken: it is refused as
@@ -51,6 +51,6 @@ static i64 c_mmap(File *f, u64 *ph, u64 off, u64 len) { (void)f; if (!card) retu
 static const Ops card_ops = { .open = c_open, .close = c_close, .read = c_read, .write = c_write, .poll = c_poll, .ioctl = c_ioctl, .mmap = c_mmap };
 static i64 g_card(Node *n, char *b, size_t m) {
     (void)n; if (!cid) return snprintf(b, m, "no card we know\n"); u32 a = card; if (!a) return snprintf(b, m, "%x:%x cannot be used: %s\n", cid & 0xffff, cid >> 16, why); u32 p = cap(a, 0x10), q = up ? cap(up, 0x10) : 0;
-    return snprintf(b, m, "%x:%x registers %lx memory %lx mode %u%s\nfirmware left: card %x %x, line %x %x\nnow: card %x %x, line %x %x\n", cid & 0xffff, cid >> 16, bar, mem, mode, ext ? "" : ", no long settings", link[0], link[2], link[1], link[3], p ? pr(a, p + 8) : 0, p ? pr(a, p + 16) : 0, q ? pr(up, q + 8) : 0, q ? pr(up, q + 16) : 0);
+    return snprintf(b, m, "%x:%x registers %lx memory %lx mode %u%s\nfirmware left: card %x %x, line %x %x\nnow: card %x %x, line %x %x\n%s\n", cid & 0xffff, cid >> 16, bar, mem, mode, ext ? "" : ", no long settings", link[0], link[2], link[1], link[3], p ? pr(a, p + 8) : 0, p ? pr(a, p + 16) : 0, q ? pr(up, q + 8) : 0, q ? pr(up, q + 16) : 0, gates);
 }
-void card_init(void); void card_init(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "testcard=", 9)) { u32 v = 0; for (o += 9; *o && *o != ' '; o++) v = v << 4 | (u32)(*o <= '9' ? *o - '0' : (*o | 32) - 'a' + 10); test_id = v; break; } wq_init(&wq); look(0, 0); if (card && !ready()) { card = 0; kprintf("Wi-Fi: %x:%x cannot be used, %s\n", cid & 0xffff, cid >> 16, why); } mkgen("/proc/krox-card", g_card); if (card) kprintf("Wi-Fi: card %x:%x\n", cid & 0xffff, cid >> 16); mkdev("/dev/krox-card", S_CHR | 0600, MKDEV(10, 203), &card_ops); }
+void card_init(void); void card_init(void) { for (const char *o = cmdline; *o; o++) if (!strncmp(o, "testcard=", 9)) { u32 v = 0; for (o += 9; *o && *o != ' '; o++) v = v << 4 | (u32)(*o <= '9' ? *o - '0' : (*o | 32) - 'a' + 10); test_id = v; break; } wq_init(&wq); look(0, 0); if (card) dma_gates(gates, sizeof gates); if (card && !ready()) { card = 0; kprintf("Wi-Fi: %x:%x cannot be used, %s\n", cid & 0xffff, cid >> 16, why); } mkgen("/proc/krox-card", g_card); if (card) kprintf("Wi-Fi: card %x:%x\n", cid & 0xffff, cid >> 16); mkdev("/dev/krox-card", S_CHR | 0600, MKDEV(10, 203), &card_ops); }
