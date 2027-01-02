@@ -101,7 +101,9 @@ static bool fat(const u8 *head) {
     if (gpt) { u64 g[8]; u32 n = 0; if (!rd(0) || memcmp(page1 + 512, "EFI PART", 8)) return false; for (u32 i = 0; i < 8; i++) { memcpy(&g[n], page1 + 1024 + i * 128 + 32, 8); if (g[n]) n++; } for (u32 i = 0; i < n; i++) if (fat_at(g[i], head)) return true; }
     return false;
 }
-static bool sticks(const u8 *head) { usb_start(); for (int i = 0; (i = usb_disk_next(i));) { go = us_go; done = us_done; nreq = 1; kind = "USB stick"; if (fat(head) || holds(head)) { irq = 99; /* usb.c tells us */ part_n = 0; return true; } } return false; }
+bool usb_more(u32 ms), usb_next_controller(void); void usb_say(void);
+static bool sticks_(const u8 *head) { for (int i = 0; (i = usb_disk_next(i));) { go = us_go; done = us_done; nreq = 1; kind = "USB stick"; if (fat(head) || holds(head)) { irq = 99; /* usb.c tells us */ part_n = 0; return true; } } return false; }
+static bool sticks(const u8 *head) { usb_start(); do { if (sticks_(head)) return true; kprintf("USB: waiting for the stick\n"); while (usb_more(6000)) if (sticks_(head)) return true; usb_say(); } while (usb_next_controller()); return false; }
 void disk_usb(void);
 static u32 pr(u32 at, u32 o) { outl(0xcf8, at | o); return inl(0xcfc); }
 static void pw(u32 at, u32 o, u32 v) { outl(0xcf8, at | o); outl(0xcfc, v); }
