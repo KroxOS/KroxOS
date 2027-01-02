@@ -59,6 +59,9 @@ static void hid_report(Ep *e, const u8 *b, u32 len) {
     if (med && m != e->media) { if (e->media) key(e->media, false); if (m) key(m, true); e->media = m; }
     if (ptr) pointer_say(abs, x, y, w, btn);
 }
+/* The same for a pad that is not on USB: only what works like a mouse is taken. */
+void *hid_new(const u8 *desc, u32 len); void *hid_new(const u8 *desc, u32 len) { Ep *e = kzalloc(sizeof *e); hid_read(e, desc, len); int n = 0; bool x = false; for (int i = 0; i < e->nf; i++) { Fld f = e->f[i]; if (f.kind == F_X) x = true; } for (int i = 0; i < e->nf; i++) { Fld f = e->f[i]; bool mine = f.kind == F_X; for (int k = 0; k < e->nf; k++) mine |= e->f[k].kind == F_X && e->f[k].rid == f.rid; if (mine && f.kind != F_AX && f.kind != F_AY) e->f[n++] = f; } e->nf = n; if (x) return e; kfree(e); return NULL; }
+bool hid_feed(void *h, const u8 *b, u32 len); bool hid_feed(void *h, const u8 *b, u32 len) { hid_report(h, b, len); return true; }
 static void let_go(Ep *e) { for (u32 u = 4; u < 256; u++) if (e->down[u / 8] >> u % 8 & 1 && kc[u]) key(kc[u], false); memset(e->down, 0, 32); if (e->media) key(e->media, false); e->media = 0; if (e->nf) pointer_say(false, 0, 0, 0, 0); }
 
 /* ---- events ---- */

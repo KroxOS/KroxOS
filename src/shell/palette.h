@@ -34,17 +34,24 @@ static void pal_filter(void) {
     Use *u = NULL; if (nrow && nrow < NROW) { char f[96]; for (int i = 0; i < napp; i++) if (!strcmp(apps[i].name, rows_[0].title)) { fold(f, apps[i].name, sizeof f); u = use_named(f, 0); if (u) { char t[160]; snprintf(t, sizeof t, "%s: %s", T(u->box.frozen ? "Go on" : "Stop"), u->name); Row *r = row_add(u->icon, t, T("It is running")); row_cmd(r, "exec krox-box %s %s", u->pids, u->box.frozen ? "thaw" : "freeze"); } if (nrow < NROW) { char t[160]; snprintf(t, sizeof t, "%s: %s", T("Ghost"), apps[i].name); Row *r = row_add(apps[i].icon, t, T("Leaves nothing behind")); row_cmd(r, "exec krox-box ghost %s", apps[i].exec); } break; } }
     if (!nrow) row_add("krox-exe", T("Nothing found"), T("Not among the apps, files, settings and commands"));
 }
+/* Restart and Shut down at the foot of the empty menu, for the mouse. The first click asks, the second does it. */
+static int pw_arm; static double pw_x[3], pw_y;
+static void draw_power(cairo_t *k, double cy) {
+    static const char *t[2][2] = { { "Restart", "Click again to restart" }, { "Shut down", "Click again to shut down" } }; double x = PW - 16; pw_y = cy; pw_x[2] = x;
+    for (int i = 1; i >= 0; i--) { const char *s = T(t[i][pw_arm == i + 1]); double w = ui_width(k, s, 13, 600) + 24; x -= w; bool on = pw_arm == i + 1; round_fill(k, x, cy - 14, w, 28, 9, on ? C_RED : C_TEXT, on ? 1 : .08); ui_text(k, s, x + 12, cy, w, 13, 600, on ? C_ON : C_TEXT); pw_x[i] = x; x -= 8; }
+}
+static int pal_power(int x, int y) { if (query[0] || !nrow || y < pw_y - 16 || y > pw_y + 16 || x < pw_x[0] || x > pw_x[2]) return 0; return x >= pw_x[1] ? 2 : 1; }
 static bool draw_pal(void) {
     if (!pal.up) return false; double t = now_ms(); bool move = pull(&pin, 1, fmin(t - pal_t, 40)); pal_t = t; int n = nrow; int H = PQ + n * PR + (n ? 42 : 12); cairo_t *k = pane_begin(&pal); double a = fmin(1, fmax(0, pin.x)); cairo_push_group(k); double y0 = (1 - pin.x) * -14 + 16;
     ui_glass(k, 1, y0, PW - 2, H, 16, .97); double w = ui_text(k, query[0] ? query : "Search apps, files and settings, or type a command", 24, y0 + PQ / 2.0, PW - 60, 20, 500, query[0] ? C_TEXT : C_MUTED); ui_col(k, C_RED); cairo_rectangle(k, query[0] ? 26 + w : 21, y0 + 18, 2, 22); cairo_fill(k);
     cairo_rectangle(k, 1, y0 + PQ - 1, PW - 2, 1); ui_cola(k, C_TEXT, .08); cairo_fill(k);
     for (int i = 0; i < n; i++) { Row *r = &rows_[i]; double y = y0 + PQ + 5 + i * PR, cy = y + PR / 2.0; bool on = i == psel; if (on) round_fill(k, 8, y, PW - 16, PR, 10, C_RED, 1); put_icon(k, icon(r->icon, 28), 22, cy, 1); double nw = ui_text(k, r->title, 64, cy, PW * .58, 16, 600, on ? C_ON : C_TEXT); if (r->sub[0]) ui_text(k, r->sub, 64 + nw + 12, cy + 1, PW - nw - 100, 13, 500, on ? C_ON : C_MUTED); }
-    if (n) { char b[200]; double y = y0 + PQ + 5 + n * PR + 17; if (find_us > 0 && idx) snprintf(b, sizeof b, T("%u files searched in %.2f ms, on this machine only"), idx->n, find_us / 1000); else snprintf(b, sizeof b, "%s", T("Enter opens, Tab fills in, > runs in the terminal")); ui_text(k, b, 24, y, PW - 48, 12.5, 500, C_MUTED); }
+    if (n) { char b[200]; double y = y0 + PQ + 5 + n * PR + 17; if (find_us > 0 && idx) snprintf(b, sizeof b, T("%u files searched in %.2f ms, on this machine only"), idx->n, find_us / 1000); else snprintf(b, sizeof b, "%s", T("Enter opens, Tab fills in, > runs in the terminal")); ui_text(k, b, 24, y, query[0] ? PW - 48 : PW - 330, 12.5, 500, C_MUTED); if (!query[0]) draw_power(k, y); }
     cairo_pop_group_to_source(k); cairo_paint_with_alpha(k, a); pane_end(k); return move;
 }
 static void pal_close(void) { if (!pal.up) return; XUngrabKeyboard(d, CurrentTime); XUngrabPointer(d, CurrentTime); pane_show(&pal, false); draw_bar(); }
 static void pal_open(const char *q) {
-    if (pal.up) { pal_close(); return; } load_apps(); read_cores(); read_use(); idx_refresh(); snprintf(query, sizeof query, "%s", q); psel = 0; pal_filter(); pin = (Spring){ 0, 0 }; pal_t = now_ms(); pane_at(&pal, mx + (mw - PW) / 2, my + mh / 7, PW, PQ + NROW * PR + 70); pane_show(&pal, true); XSync(d, False);
+    if (pal.up) { pal_close(); return; } load_apps(); read_cores(); read_use(); idx_refresh(); snprintf(query, sizeof query, "%s", q); psel = 0; pw_arm = 0; pal_filter(); pin = (Spring){ 0, 0 }; pal_t = now_ms(); pane_at(&pal, mx + (mw - PW) / 2, my + mh / 7, PW, PQ + NROW * PR + 70); pane_show(&pal, true); XSync(d, False);
     for (int i = 0; i < 40 && XGrabKeyboard(d, pal.w, True, GrabModeAsync, GrabModeAsync, CurrentTime) != GrabSuccess; i++) usleep(10000);      /* the key that opened it may still hold the keyboard */
     XGrabPointer(d, pal.w, True, ButtonPressMask | PointerMotionMask, GrabModeAsync, GrabModeAsync, None, None, CurrentTime); draw_bar();
 }

@@ -195,7 +195,7 @@ void key(u16 code, bool down); void key(u16 code, bool down) {
     char b[8]; size_t n = 0; if (al) b[n++] = 27; if (ct && !s[1]) { char c = s[0]; if (c >= 'a' && c <= 'z') c = (char)(c - 96); else if (c >= '[' && c <= '_') c = (char)(c - 64); else if (c == ' ') c = 0; b[n++] = c; } else while (*s && n < 8) b[n++] = *s++; tty_input(tty0, b, n);
 }
 void kbd_irq(void) {
-    static bool ext; static int skip; { u8 st = inb(0x64); if (!(st & 1) || st == 0xff) return; } u8 c = inb(0x60); if (skip) { skip--; return; } if (c == 0xe0) { ext = true; return; } if (c == 0xe1) { skip = 2; return; } if (c == 0xfa || c == 0xfe) return; bool down = !(c & 0x80); u16 k = c & 0x7f;
+    static bool ext; static int skip; { u8 st = inb(0x64); if (!(st & 1) || st == 0xff || st & 0x20 /* the mouse's */) return; } u8 c = inb(0x60); if (skip) { skip--; return; } if (c == 0xe0) { ext = true; return; } if (c == 0xe1) { skip = 2; return; } if (c == 0xfa || c == 0xfe) return; bool down = !(c & 0x80); u16 k = c & 0x7f;
     if (ext) { ext = false; static const struct { u8 a; u8 b; } m[] = { { 0x1c, 96 }, { 0x1d, 97 }, { 0x35, 98 }, { 0x37, 99 }, { 0x38, 100 }, { 0x47, 102 }, { 0x48, 103 }, { 0x49, 104 }, { 0x4b, 105 }, { 0x4d, 106 }, { 0x4f, 107 }, { 0x50, 108 }, { 0x51, 109 }, { 0x52, 110 }, { 0x53, 111 }, { 0x5b, 125 }, { 0x5c, 126 }, { 0x5d, 127 }, { 0x20, 113 }, { 0x2e, 114 }, { 0x30, 115 } }; u16 r = 0; for (u32 i = 0; i < NEL(m); i++) if (m[i].a == k) r = m[i].b; if (!r) return; k = r; }
     if (k) key(k, down);
 }
@@ -222,9 +222,9 @@ void pointer_say(bool abs, i32 x, i32 y, i32 wheel_, u32 b); void pointer_say(bo
 }
 void input_init(void) {
     bool ps2 = inb(0x64) != 0xff;      /* computers without the old controller answer nothing but ones */
-    if (ps2) { ps2_wait(true); outb(0x64, 0xa8); ps2_wait(true); outb(0x64, 0x20); u8 c = aux_get(); c = (u8)((c | 0x43) & ~0x30); ps2_wait(true); outb(0x64, 0x60); ps2_wait(true); outb(0x60, c); aux(0xf6); aux(0xf3); aux(200); aux(0xf3); aux(100); aux(0xf3); aux(80); aux(0xf2); wheel = aux_get() == 3; aux(0xf3); aux(100); }
+    if (ps2) { ps2_wait(true); outb(0x64, 0xad); ps2_wait(true); outb(0x64, 0xa7); for (int i = 0; i < 64 && inb(0x64) & 1; i++) inb(0x60); /* what was typed in the start menu is no answer to us */ ps2_wait(true); outb(0x64, 0x20); u8 c = aux_get(); c = (u8)((c | 0x43) & ~0x30); ps2_wait(true); outb(0x64, 0x60); ps2_wait(true); outb(0x60, c); ps2_wait(true); outb(0x64, 0xae); ps2_wait(true); outb(0x60, 0xf4); /* the keyboard may not have been switched on yet */ if (ps2_wait(false)) inb(0x60); ps2_wait(true); outb(0x64, 0xa8); aux(0xf6); aux(0xf3); aux(200); aux(0xf3); aux(100); aux(0xf3); aux(80); aux(0xf2); wheel = aux_get() == 3; aux(0xf3); aux(100); }
     u32 b = 0; if (vmcmd(10, 0, &b, 0, 0) != 0xffffffff && b == 0x564d5868) { vmcmd(41, 0x45414552, 0, 0, 0); if ((vmcmd(40, 0, 0, 0, 0) & 0xffff) > 0) { vmcmd(39, 1, 0, 0, 0); vmcmd(41, 0x53424152, 0, 0, 0); vmabs = true; } }
-    if (ps2) { aux(0xf4); for (int i = 0; i < 1000 && inb(0x64) & 1; i++) inb(0x60); }
+    if (ps2) { aux(0xf4); for (int i = 0; i < 1000 && inb(0x64) & 1; i++) inb(0x60); extern void irq_input(void); irq_input(); }
     idev[0].name = "Krox keyboard"; idev[1].abs |= vmabs; idev[1].name = idev[1].abs ? "Krox pointer" : "Krox mouse"; for (u16 i = 0; i < 2; i++) { li(&idev[i].cl); wq_init(&idev[i].wq); idev[i].id[0] = 0x11; idev[i].id[1] = 1; idev[i].id[2] = i + 1; char p[24]; snprintf(p, sizeof p, "/dev/input/event%d", i); mkdev(p, S_CHR | 0660, MKDEV(13, 64u + i), &in_ops)->arg = i; }
 }
 void dev_init(void) {
