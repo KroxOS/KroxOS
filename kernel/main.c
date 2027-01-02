@@ -68,7 +68,7 @@ static void irq_new(int n, u32 vec) {
     extern u32 ioapic_of(int n, u32 *pin, u32 *how); u32 pin, how, at = ioapic_of(n, &pin, &how), dest; extern void map_regs(u64, u64); if (!at || !msi_to(&dest)) return; map_regs(at, 0x20); volatile u32 *io = P2V((u64)at);
     io[0] = 1; if ((io[4] >> 16 & 255) < pin) return; io[0] = 0x11 + pin * 2; io[4] = dest << 24; io[0] = 0x10 + pin * 2; io[4] = vec | how; if (n >= 8) outb(0xa1, inb(0xa1) | (u8)(1 << (n - 8))); else outb(0x21, inb(0x21) | (u8)(1 << n));
 }
-void irq_input(void); void irq_input(void) { irq_new(1, 0x44); irq_new(12, 0x45); }
+void irq_input(bool aux); void irq_input(bool aux) { irq_new(1, 0x44); if (aux) irq_new(12, 0x45); }
 static void eoi(u64 n) { if (n >= 40) outb(0xa0, 0x20); outb(0x20, 0x20); }
 static void trap_do(Regs *r);
 /* From a program, or out of the sleep of an idle processor, the lock is taken first. Towards a program user_exit gives it back. */
@@ -80,7 +80,8 @@ static void trap_do(Regs *r) {
         eoi(n); rng_event((u32)n); switch (n - 32) { case 0: tick(r); break; case 1: kbd_irq(); break; case 12: mouse_irq(); break; case 4: serial_irq(); break; default: disk_irq((int)n - 32); net_irq((int)n - 32); usb_irq((int)n - 32); { extern void snd_irq(int); snd_irq((int)n - 32); } break; } if (user && resched) schedule(); return;      /* a key or the mouse woke the screen: it goes on now, not later */
     }
     if (n == 0x40) { la_w(0xb0, 0); tick(r); if (user && resched) schedule(); return; }
-    if (n == 0x44 || n == 0x45) { la_w(0xb0, 0); rng_event((u32)n); if (n == 0x44) kbd_irq(); else mouse_irq(); if (user && resched) schedule(); return; }
+    if (n == 0x46) { extern void snd_irq(int); la_w(0xb0, 0); snd_irq(-2); if (user && resched) schedule(); return; }
+    if (n == 0x44 || n == 0x45) { rng_event((u32)n); if (n == 0x44) kbd_irq(); else mouse_irq(); la_w(0xb0, 0); /* after the key is read: one that lasts would come twice */ if (user && resched) schedule(); return; }
     if (n == 0x41) { la_w(0xb0, 0); rng_event(0x41); usb_irq(-1); if (user && resched) schedule(); return; }
     if (n == 0x43) { la_w(0xb0, 0); if (user && resched) schedule(); return; }
     if (n == 0xff) return; if (n == 0x80 && user) { r->rax = (u64)((u32)r->rax == 243 ? set_area((u32)r->rbx) : -ENOSYS); return; }      /* the one old call Wine makes from 64-bit code */
