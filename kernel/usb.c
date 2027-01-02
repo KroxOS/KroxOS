@@ -138,8 +138,8 @@ again:
         if (c[o + 1] == 0x24 && nk == 2 && c[o] >= 13 && c[o + 2] == 15) nmac = c[o + 3];
         if (c[o + 1] == 4 && c[o] >= 9) { sub = c[o + 6]; proto = c[o + 7]; rl = 0; if (!d->cls) d->cls = c[o + 5]; }
         if (c[o + 1] == 0x21 && hid && c[o] >= 9) rl = (u16)(c[o + 7] | c[o + 8] << 8);
-        if (c[o + 1] == 5 && c[o] >= 7 && (msd || data) && (c[o + 3] & 3) == 2) { u8 id = (u8)((c[o + 2] & 15) * 2 + (c[o + 2] >> 7)); if (c[o + 2] & 0x80) bi = id; else bo = id; bm = (c[o + 4] | c[o + 5] << 8) & 0x7ff; if (msd) d->msd = bi && bo; else if (bi && bo) d->net = nk; }
-        if (c[o + 1] == 5 && c[o] >= 7 && (hid || hub) && c[o + 2] & 0x80 && (c[o + 3] & 3) == 3 && nf < NEPS) { f[nf].no = no; f[nf].ep = c[o + 2] & 15; f[nf].mps = (u16)((c[o + 4] | c[o + 5] << 8) & 0x7ff); f[nf].ival = c[o + 6]; f[nf].sub = sub; f[nf].proto = proto; f[nf].rl = rl; f[nf].hid = hid; nf++; hid = hub = false; }
+        if (c[o + 1] == 5 && c[o] >= 7 && (msd || data) && (c[o + 3] & 3) == 2 && c[o + 2] & 15 && (c[o + 4] | c[o + 5] << 8) & 0x7ff /* a device may say anything: no pipe 0, no packets of nothing */) { u8 id = (u8)((c[o + 2] & 15) * 2 + (c[o + 2] >> 7)); if (c[o + 2] & 0x80) bi = id; else bo = id; bm = (c[o + 4] | c[o + 5] << 8) & 0x7ff; if (msd) d->msd = bi && bo; else if (bi && bo) d->net = nk; }
+        if (c[o + 1] == 5 && c[o] >= 7 && (hid || hub) && c[o + 2] & 0x80 && c[o + 2] & 15 && (c[o + 4] | c[o + 5] << 8) & 0x7ff && (c[o + 3] & 3) == 3 && nf < NEPS) { f[nf].no = no; f[nf].ep = c[o + 2] & 15; f[nf].mps = (u16)((c[o + 4] | c[o + 5] << 8) & 0x7ff); f[nf].ival = c[o + 6]; f[nf].sub = sub; f[nf].proto = proto; f[nf].rl = rl; f[nf].hid = hid; nf++; hid = hub = false; }
     }
     if (!nf && !d->msd && !d->net && ci + 1 < nc && !cfg0) { ci++; goto again; } if (ctl(d, 0, 9, c[5], 0, 0) < 0) goto bad;
     u32 add = 1, top = 1; memset(ictx(d, 0), 0, csz);
